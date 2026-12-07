@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>潜忆 Dive into Memory</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand">潜忆 <span>Dive into Memory</span></div>
+    <div class="library-count" id="library-count"></div>
+  </header>
+
+  <main>
+    <form class="search-form" id="search-form" autocomplete="off">
+      <input id="search-input" type="text" placeholder="试试：去年海边的照片" aria-label="用一句话描述想找的照片">
+      <button id="search-button" type="submit">搜索</button>
+    </form>
+
+    <div class="examples" id="examples">
+      <button type="button" data-query="去年海边的照片">去年海边的照片</button>
+      <button type="button" data-query="雪山的照片">雪山的照片</button>
+      <button type="button" data-query="在咖啡馆的下午">在咖啡馆的下午</button>
+      <button type="button" data-query="猫">猫</button>
+      <button type="button" data-query="去年夏天的旅行">去年夏天的旅行</button>
+      <button type="button" data-query="夜晚的城市">夜晚的城市</button>
+    </div>
+
+    <p class="meta" id="meta">正在加载本地照片库…</p>
+    <section class="grid" id="grid"></section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

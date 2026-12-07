@@ -1,0 +1,9 @@
+torch>=2.3
+transformers>=4.30
+pillow>=10.0
+numpy>=1.26
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart
+rapidocr_onnxruntime>=1.4
+huggingface_hub>=0.20

@@ -1,0 +1,112 @@
+{
+  "photos": [
+    {
+      "file": "beach_qingdao_2025.jpg",
+      "date": "2025-07-18",
+      "place": "青岛 · 金沙滩",
+      "caption": "傍晚退潮，和爸妈沿着沙滩走了很久，风把海面吹出细碎的光。"
+    },
+    {
+      "file": "beach_xiamen_2025.jpg",
+      "date": "2025-08-02",
+      "place": "厦门 · 鼓浪屿",
+      "caption": "台风过境后的第一个晴天，海水绿得发亮。"
+    },
+    {
+      "file": "beach_sanya_2024.jpg",
+      "date": "2024-07-21",
+      "place": "三亚 · 亚龙湾",
+      "caption": "第一次带家人看海，正午的阳光晒得睁不开眼。"
+    },
+    {
+      "file": "beach_beihai_2026.jpg",
+      "date": "2026-02-14",
+      "place": "北海 · 银滩",
+      "caption": "二月的海边几乎没人，风冷得说不出话。"
+    },
+    {
+      "file": "snow_changbaishan_2025.jpg",
+      "date": "2025-12-28",
+      "place": "长白山",
+      "caption": "山顶零下二十度，手机自动关机前拍下了这张。"
+    },
+    {
+      "file": "ice_harbin_2024.jpg",
+      "date": "2024-01-05",
+      "place": "哈尔滨 · 冰雪大世界",
+      "caption": "冰雕的蓝光比想象中更亮。"
+    },
+    {
+      "file": "sakura_wuxi_2025.jpg",
+      "date": "2025-04-06",
+      "place": "无锡 · 鼋头渚",
+      "caption": "樱花只开了短短一周，正好赶上。"
+    },
+    {
+      "file": "lake_hangzhou_2025.jpg",
+      "date": "2025-05-03",
+      "place": "杭州 · 西湖",
+      "caption": "清晨六点的西湖，雾还没散。"
+    },
+    {
+      "file": "autumn_beijing_2024.jpg",
+      "date": "2024-10-02",
+      "place": "北京 · 香山",
+      "caption": "人比红叶多，但还是拍到了想要的那一段路。"
+    },
+    {
+      "file": "hotpot_chengdu_2025.jpg",
+      "date": "2025-06-11",
+      "place": "成都 · 玉林路",
+      "caption": "加班后的深夜火锅，辣到流泪。"
+    },
+    {
+      "file": "cafe_shanghai_2025.jpg",
+      "date": "2025-03-22",
+      "place": "上海 · 静安",
+      "caption": "下雨的周六，在咖啡馆读完了一本书。"
+    },
+    {
+      "file": "night_chongqing_2025.jpg",
+      "date": "2025-09-09",
+      "place": "重庆 · 洪崖洞",
+      "caption": "人挤人，但灯光确实值得。"
+    },
+    {
+      "file": "street_tokyo_2024.jpg",
+      "date": "2024-11-16",
+      "place": "东京 · 涩谷",
+      "caption": "雨夜的路口，伞面比霓虹更亮。"
+    },
+    {
+      "file": "cat_home_2025.jpg",
+      "date": "2025-01-19",
+      "place": "家 · 客厅",
+      "caption": "橘猫在沙发上睡了一整个下午。"
+    },
+    {
+      "file": "dog_park_2024.jpg",
+      "date": "2024-08-30",
+      "place": "家附近 · 公园",
+      "caption": "它好像永远不会累。"
+    },
+    {
+      "file": "desk_shenzhen_2025.jpg",
+      "date": "2025-10-25",
+      "place": "深圳 · 办公室",
+      "caption": "凌晨一点，只有台灯还醒着。"
+    },
+    {
+      "file": "dimsum_guangzhou_2025.jpg",
+      "date": "2025-02-08",
+      "place": "广州 · 西关",
+      "caption": "早茶吃了三个小时，聊了很多旧事。"
+    },
+    {
+      "file": "lake_dali_2024.jpg",
+      "date": "2024-05-12",
+      "place": "大理 · 洱海",
+      "caption": "骑车环湖，风把云吹成了镜子。"
+    }
+  ]
+}
