@@ -2134,7 +2134,7 @@
           del.type = 'button';
           del.className = 'tile-del';
           del.textContent = '×';
-          del.title = '移出相册';
+          del.title = '删除这张照片';
           del.addEventListener('click', (ev) => {
             ev.stopPropagation();
             removeFromCabin(p.file, tile);
@@ -2158,17 +2158,21 @@
       });
   }
 
-  // 从相册移出一张照片：文件挪到 photos/_deleted，还能找回来
+  // 彻底删除一张照片：索引摘掉 + 硬盘文件删掉，不可恢复
   function removeFromCabin(file, tileEl) {
-    if (!window.confirm(`把这张照片移出相册？\n\n${file}\n\n文件会挪到 photos/_deleted 文件夹，需要时能手动找回来。`)) return;
+    const ok = window.confirm(
+      `彻底删除这张照片？\n\n${file}\n\n` +
+      `文件会从硬盘上直接删除，不进回收站，删了找不回来。`
+    );
+    if (!ok) return;
     fetch(`/api/photos/${encodeURIComponent(file)}`, { method: 'DELETE' })
       .then((r) => { if (!r.ok) throw new Error('bad'); return r.json(); })
       .then(() => {
         tileEl.remove();
         if (!cabinGrid.querySelector('.cabin-tile')) loadCabin();
-        toast('已移出相册');
+        toast('照片已删除');
       })
-      .catch(() => toast('没能移出，稍后再试'));
+      .catch(() => toast('没能删掉，稍后再试'));
   }
 
   // 点击网格照片：缩略图像气泡一样从抽屉飘出，缓缓沉向水母，下沉完成后入库
