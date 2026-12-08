@@ -210,6 +210,17 @@ RECENT_UNITS = {"月": 30, "年": 365, "天": 1, "周": 7}
 DAY_WORD_RE = re.compile(r"今天|今日|昨天|昨日|前天")
 MONTH_DAY_RE = re.compile(r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]")
 
+# 数字型日期：2025年9月9日 / 2025-09-09 / 2025.9.9 / 2025/9/9 / 20250909 / 2025.9 / 2025
+# 规则按「长写法优先」排序，长串先吃掉，避免 20250909 被拆成 4 位年份
+NUM_FULL_DATE_RE = re.compile(
+    r"(?<!\d)(\d{4})\s*(?:年\s*|[.\-/])\s*(\d{1,2})\s*(?:月\s*|[.\-/])\s*(\d{1,2})\s*[日号]?(?!\d)"
+)
+NUM_COMPACT_DATE_RE = re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)")
+NUM_YEAR_MONTH_RE = re.compile(
+    r"(?<!\d)(\d{4})\s*(?:年\s*|[.\-/])\s*(\d{1,2})\s*月?(?!\d|[.\-/])"
+)
+NUM_YEAR_RE = re.compile(r"(?<!\d)(\d{4})\s*年?(?!\d)")
+
 SEASON_MONTHS = {
     "春": (3, 4, 5),
     "夏": (6, 7, 8),
@@ -279,8 +290,66 @@ def parse_time_filter(query: str, today: date) -> tuple[TimeFilter | None, list[
     labels: list[str] = []
     spans: list[tuple[int, int]] = []
 
+    used: list[tuple[int, int]] = []
+
+    def _taken(start: int, end: int) -> bool:
+        """这段文字是否已被更长的日期写法占用."""
+        return any(start < b and end > a for a, b in used)
+
+    # 数字型日期：完整日期 -> 紧凑 8 位 -> 年月 -> 年份
+    for m in NUM_FULL_DATE_RE.finditer(query):
+        if _taken(*m.span()):
+            continue
+        y, mo, dom = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            exact = date(y, mo, dom)
+        except ValueError:
+            continue
+        year, day = y, exact
+        used.append(m.span())
+        spans.append(m.span())
+        labels.append(f"{y}年{mo}月{dom}日")
+
+    for m in NUM_COMPACT_DATE_RE.finditer(query):
+        if _taken(*m.span()):
+            continue
+        y, mo, dom = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            exact = date(y, mo, dom)
+        except ValueError:
+            continue
+        year, day = y, exact
+        used.append(m.span())
+        spans.append(m.span())
+        labels.append(f"{y}年{mo}月{dom}日")
+
+    for m in NUM_YEAR_MONTH_RE.finditer(query):
+        if _taken(*m.span()):
+            continue
+        y, mo = int(m.group(1)), int(m.group(2))
+        if not 1 <= mo <= 12:
+            continue
+        year, months = y, (mo,)
+        used.append(m.span())
+        spans.append(m.span())
+        labels.append(f"{y}年{mo}月")
+
+    for m in NUM_YEAR_RE.finditer(query):
+        if _taken(*m.span()):
+            continue
+        y = int(m.group(1))
+        if not 1970 <= y <= today.year + 1:
+            continue
+        year = y
+        used.append(m.span())
+        spans.append(m.span())
+        labels.append(f"{y}年")
+
     for m in TIME_RE.finditer(query):
         token = m.group(0)
+        if _taken(*m.span()):
+            continue
+        used.append(m.span())
         spans.append(m.span())
         if token in ("去年", "今年", "前年", "大前年"):
             offset = {"去年": 1, "今年": 0, "前年": 2, "大前年": 3}[token]
@@ -303,11 +372,14 @@ def parse_time_filter(query: str, today: date) -> tuple[TimeFilter | None, list[
 
     # 「12月1日 / 12月1号」：定位到具体某一天（可带上前面解析出的年份）
     for m in MONTH_DAY_RE.finditer(query):
+        if _taken(*m.span()):
+            continue
         month, dom = int(m.group(1)), int(m.group(2))
         try:
             day = date(year or today.year, month, dom)
         except ValueError:
             continue
+        used.append(m.span())
         spans.append(m.span())
         labels.append(f"{month}月{dom}日")
 
