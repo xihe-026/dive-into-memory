@@ -5,5 +5,9 @@ numpy>=1.26
 fastapi>=0.110
 uvicorn[standard]>=0.29
 python-multipart
-rapidocr_onnxruntime>=1.4
 huggingface_hub>=0.20
+
+# OCR for text inside photos.
+# Versions >=1.3 only ship wheels up to Python 3.12, so keep the lower bound
+# loose: Python 3.13 will then resolve to the still-working 1.2.3.
+rapidocr_onnxruntime>=1.2.3
