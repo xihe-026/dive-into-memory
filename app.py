@@ -155,11 +155,11 @@ async def delete_photo(name: str) -> dict:
     src = PHOTO_DIR / safe
     if not src.is_file():
         raise HTTPException(404, "这张照片不在相册里")
-    index.remove_photo(safe)
     try:
         src.unlink()
     except OSError as exc:
         raise HTTPException(500, f"这张照片没能删掉：{exc}")
+    index.remove_photo(safe)
     return {"ok": True, "deleted": safe}
 
 
