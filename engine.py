@@ -661,6 +661,38 @@ class PhotoIndex:
             pass  # 缓存更新失败不影响可用性：下次全量 build 会补上
         return photo.to_dict()
 
+    def remove_photo(self, file: str) -> bool:
+        """把一张照片移出检索索引，并同步清理磁盘缓存."""
+        with self._lock:
+            for i, p in enumerate(self.photos):
+                if p.file != file:
+                    continue
+                del self.photos[i]
+                if len(self.vectors):
+                    self.vectors = np.delete(self.vectors, i, axis=0)
+                try:
+                    self._drop_cache(file)
+                except Exception:
+                    pass  # 缓存清理失败不影响使用：下次全量 build 会按磁盘重建
+                return True
+        return False
+
+    @staticmethod
+    def _drop_cache(key: str) -> None:
+        npy = CACHE_DIR / "index.npz"
+        meta = CACHE_DIR / "index.json"
+        if not (npy.exists() and meta.exists()):
+            return
+        with np.load(npy) as data:
+            stored = {str(name): data[name] for name in data.files if str(name) != key}
+        info = json.loads(meta.read_text("utf-8"))
+        entries = [e for e in info.get("entries", []) if e.get("key") != key]
+        np.savez(npy, **stored)
+        meta.write_text(
+            json.dumps({"model": info.get("model"), "entries": entries}, ensure_ascii=False),
+            "utf-8",
+        )
+
     def _append_cache(self, photo: Photo, vector: np.ndarray) -> None:
         """把新照片的向量追加进磁盘缓存，保证重启后不重算."""
         CACHE_DIR.mkdir(parents=True, exist_ok=True)

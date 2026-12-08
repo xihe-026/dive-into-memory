@@ -907,6 +907,22 @@
     box-shadow: 0 0 20px -4px rgba(106, 155, 204, 0.45);
   }
   .cabin-tile:hover .tile-meta { opacity: 1; }
+  .cabin-tile .tile-del {
+    position: absolute; top: 6px; right: 6px;
+    width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(6, 12, 18, 0.62); color: var(--ink-muted);
+    font-size: 15px; line-height: 21px; text-align: center; cursor: pointer;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.25s ease, background 0.25s ease, color 0.25s ease;
+  }
+  .cabin-tile:hover .tile-del { opacity: 1; pointer-events: auto; }
+  .cabin-tile .tile-del:hover { background: rgba(178, 74, 74, 0.9); color: #fff; }
+  @media (hover: none) {
+    .cabin-tile .tile-del {
+      opacity: 0.78; pointer-events: auto;
+      width: 26px; height: 26px; line-height: 25px; font-size: 17px;
+    }
+  }
   .cabin-add {
     height: 100%; min-height: 0; border-radius: 10px;
     border: 1px dashed rgba(106, 155, 204, 0.3);
@@ -2114,6 +2130,16 @@
           const desc = p.caption ? `<div class="tile-caption">${escHtml(p.caption)}</div>` : '';
           tile.innerHTML = `<img src="${p.url}" alt="" loading="lazy"><div class="tile-meta">${meta}${desc}</div>`;
           tile.title = '沉入深海';
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'tile-del';
+          del.textContent = '×';
+          del.title = '移出相册';
+          del.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            removeFromCabin(p.file, tile);
+          });
+          tile.appendChild(del);
           tile.addEventListener('click', () => sinkFromCabin(tile, p));
           cabinGrid.appendChild(tile);
         }
@@ -2130,6 +2156,19 @@
         const retryEl = cabinGrid.querySelector('.cabin-retry');
         if (retryEl) retryEl.addEventListener('click', loadCabin);
       });
+  }
+
+  // 从相册移出一张照片：文件挪到 photos/_deleted，还能找回来
+  function removeFromCabin(file, tileEl) {
+    if (!window.confirm(`把这张照片移出相册？\n\n${file}\n\n文件会挪到 photos/_deleted 文件夹，需要时能手动找回来。`)) return;
+    fetch(`/api/photos/${encodeURIComponent(file)}`, { method: 'DELETE' })
+      .then((r) => { if (!r.ok) throw new Error('bad'); return r.json(); })
+      .then(() => {
+        tileEl.remove();
+        if (!cabinGrid.querySelector('.cabin-tile')) loadCabin();
+        toast('已移出相册');
+      })
+      .catch(() => toast('没能移出，稍后再试'));
   }
 
   // 点击网格照片：缩略图像气泡一样从抽屉飘出，缓缓沉向水母，下沉完成后入库

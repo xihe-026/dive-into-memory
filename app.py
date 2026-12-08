@@ -144,6 +144,28 @@ async def save_photo(file: UploadFile = File(...), caption: str = Form("")) -> d
         raise HTTPException(500, "这张照片没法沉入深海（解析失败）")
 
 
+@app.delete("/api/photos/{name}")
+async def delete_photo(name: str) -> dict:
+    """把照片移出相册：先出索引，再移动到 photos/_deleted/，可手动恢复."""
+    if index is None:
+        raise HTTPException(503, "索引尚未就绪")
+    safe = Path(name).name
+    if safe in ("", ".", "..") or Path(name) != Path(safe):
+        raise HTTPException(400, "文件名不合法")
+    src = PHOTO_DIR / safe
+    if not src.is_file():
+        raise HTTPException(404, "这张照片不在相册里")
+    trash = PHOTO_DIR / "_deleted"
+    trash.mkdir(exist_ok=True)
+    dest = trash / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{safe}"
+    try:
+        src.replace(dest)
+    except OSError as exc:
+        raise HTTPException(500, f"这张照片没能移出相册：{exc}")
+    index.remove_photo(safe)
+    return {"ok": True, "moved_to": f"photos/_deleted/{dest.name}"}
+
+
 STATIC_DIR.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/photos", StaticFiles(directory=PHOTO_DIR), name="photos")
