@@ -907,21 +907,50 @@
     box-shadow: 0 0 20px -4px rgba(106, 155, 204, 0.45);
   }
   .cabin-tile:hover .tile-meta { opacity: 1; }
-  .cabin-tile .tile-del {
-    position: absolute; top: 6px; right: 6px;
-    width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
-    background: rgba(6, 12, 18, 0.62); color: var(--ink-muted);
-    font-size: 15px; line-height: 21px; text-align: center; cursor: pointer;
-    opacity: 0; pointer-events: none;
-    transition: opacity 0.25s ease, background 0.25s ease, color 0.25s ease;
+  /* 选择模式：点卡片挑中，右上角头部统一删 */
+  #cabin-select, #cabin-delete {
+    background: rgba(106, 155, 204, 0.1);
+    border: 1px solid rgba(106, 155, 204, 0.34);
+    border-radius: 16px;
+    padding: 5px 12px;
+    color: var(--ink-muted);
+    font-family: var(--font-body);
+    font-size: 11px; letter-spacing: 1px;
+    cursor: pointer;
+    transition: border-color 0.35s ease, color 0.35s ease, background 0.35s ease;
   }
-  .cabin-tile:hover .tile-del { opacity: 1; pointer-events: auto; }
-  .cabin-tile .tile-del:hover { background: rgba(178, 74, 74, 0.9); color: #fff; }
+  #cabin-select:hover { color: var(--ink-text); border-color: rgba(106, 155, 204, 0.6); }
+  body.cabin-selecting #cabin-select {
+    color: #d6e9ff;
+    border-color: rgba(106, 155, 204, 0.78);
+    background: rgba(106, 155, 204, 0.24);
+  }
+  #cabin-delete {
+    color: #ffd9d9;
+    border-color: rgba(198, 96, 96, 0.52);
+    background: rgba(178, 74, 74, 0.18);
+  }
+  #cabin-delete:hover:not(:disabled) {
+    color: #fff; border-color: rgba(214, 110, 110, 0.85);
+    background: rgba(178, 74, 74, 0.34);
+  }
+  #cabin-delete:disabled { opacity: 0.42; cursor: default; }
+  #cabin-delete[hidden] { display: none; }
+  body.cabin-selecting .cabin-tile { cursor: pointer; }
+  .cabin-tile.selected {
+    outline: 2px solid rgba(140, 200, 255, 0.9);
+    outline-offset: -2px;
+    box-shadow: 0 0 22px -6px rgba(120, 190, 255, 0.6);
+  }
+  .cabin-tile.selected::after {
+    content: '✓';
+    position: absolute; top: 6px; left: 6px;
+    width: 21px; height: 21px; border-radius: 50%;
+    background: rgba(120, 190, 255, 0.92); color: #05121c;
+    font-size: 13px; font-weight: 700; line-height: 21px; text-align: center;
+  }
   @media (hover: none) {
-    .cabin-tile .tile-del {
-      opacity: 0.78; pointer-events: auto;
-      width: 26px; height: 26px; line-height: 25px; font-size: 17px;
-    }
+    .cabin-tile.selected::after { width: 24px; height: 24px; line-height: 24px; font-size: 15px; }
   }
   .cabin-add {
     height: 100%; min-height: 0; border-radius: 10px;
@@ -948,6 +977,10 @@
     }
     #cabin-title { font-size: 12px; letter-spacing: 3px; text-indent: 3px; }
     #cabin-head { margin-bottom: 10px; }
+    #cabin-head-actions { gap: 6px; }
+    #cabin-import, #cabin-select, #cabin-delete {
+      padding: 5px 9px; font-size: 10px; letter-spacing: 0;
+    }
     #cabin-grid {
       grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
       grid-auto-rows: 150px;
@@ -1067,6 +1100,8 @@
     <span id="cabin-title">深海记忆舱</span>
     <div id="cabin-head-actions">
       <button id="cabin-import" type="button" title="导入本地照片">＋ 导入本地照片</button>
+      <button id="cabin-select" type="button" title="挑出要删的照片">选择</button>
+      <button id="cabin-delete" type="button" title="删除选中的照片" hidden disabled>删除</button>
       <button id="cabin-close" title="合上记忆舱" aria-label="关闭">✕</button>
     </div>
   </div>
@@ -1740,6 +1775,9 @@
     recentCache = null;
     closeProfile();
     loadRecent();
+    // 换了档案就清掉选择，免得把另一个档案的照片删了
+    setSelecting(false);
+    if (cabinEl.classList.contains('open')) loadCabin();
     toast('已切换到档案 ' + name);
   }
 
@@ -2094,6 +2132,10 @@
   const cabinBackdrop = document.getElementById('cabin-backdrop');
   const cabinGrid = document.getElementById('cabin-grid');
   const cabinClose = document.getElementById('cabin-close');
+  const cabinSelect = document.getElementById('cabin-select');
+  const cabinDelete = document.getElementById('cabin-delete');
+  let selecting = false;
+  const selectedFiles = new Set();
 
   function openCabin() {
     cabinEl.classList.add('open');
@@ -2104,6 +2146,7 @@
   function closeCabin() {
     cabinEl.classList.remove('open');
     cabinBackdrop.classList.remove('open');
+    setSelecting(false);
   }
 
   albumBtn.addEventListener('click', () => {
@@ -2112,8 +2155,13 @@
   });
   cabinClose.addEventListener('click', closeCabin);
   cabinBackdrop.addEventListener('click', closeCabin);
+  cabinSelect.addEventListener('click', () => setSelecting(!selecting));
+  cabinDelete.addEventListener('click', deleteSelected);
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeCabin();
+    if (e.key === 'Escape') {
+      if (selecting) setSelecting(false);
+      else closeCabin();
+    }
   });
 
   function loadCabin() {
@@ -2129,27 +2177,25 @@
           const meta = fmtDate(p.date) + (p.place ? ` · ${p.place}` : '');
           const desc = p.caption ? `<div class="tile-caption">${escHtml(p.caption)}</div>` : '';
           tile.innerHTML = `<img src="${p.url}" alt="" loading="lazy"><div class="tile-meta">${meta}${desc}</div>`;
-          tile.title = '沉入深海';
-          const del = document.createElement('button');
-          del.type = 'button';
-          del.className = 'tile-del';
-          del.textContent = '×';
-          del.title = '删除这张照片';
-          del.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            removeFromCabin(p.file, tile);
+          tile.title = selecting ? '点一下选中' : '沉入深海';
+          if (selecting && selectedFiles.has(p.file)) tile.classList.add('selected');
+          tile.addEventListener('click', () => {
+            if (selecting) {
+              togglePick(p.file, tile);
+              return;
+            }
+            sinkFromCabin(tile, p);
           });
-          tile.appendChild(del);
-          tile.addEventListener('click', () => sinkFromCabin(tile, p));
           cabinGrid.appendChild(tile);
         }
         // 空舱提示；导入入口固定在抽屉头部，这里只做提示
         if (!photos.length) {
           const empty = document.createElement('div');
           empty.id = 'cabin-loading';
-          empty.textContent = '记忆舱还是空的，导入或拍一张吧';
+          empty.textContent = selecting ? '这里没有可选的记忆' : '记忆舱还是空的，导入或拍一张吧';
           cabinGrid.appendChild(empty);
         }
+        if (selecting) refreshDeleteBtn();
       })
       .catch(() => {
         cabinGrid.innerHTML = '<div id="cabin-loading" class="cabin-retry" title="点击重新打捞">暗流太急，没捞到记忆<br>点击重新打捞</div>';
@@ -2158,21 +2204,62 @@
       });
   }
 
-  // 彻底删除一张照片：索引摘掉 + 硬盘文件删掉，不可恢复
-  function removeFromCabin(file, tileEl) {
+  // —— 选择模式：在相册里挑照片，再从头部统一删 ——
+  function togglePick(file, tileEl) {
+    if (selectedFiles.has(file)) {
+      selectedFiles.delete(file);
+      tileEl.classList.remove('selected');
+    } else {
+      selectedFiles.add(file);
+      tileEl.classList.add('selected');
+    }
+    refreshDeleteBtn();
+  }
+
+  function refreshDeleteBtn() {
+    const n = selectedFiles.size;
+    cabinDelete.disabled = n === 0;
+    cabinDelete.textContent = n ? `删除 (${n})` : '删除';
+  }
+
+  function setSelecting(on) {
+    selecting = on;
+    document.body.classList.toggle('cabin-selecting', on);
+    cabinSelect.textContent = on ? '取消' : '选择';
+    cabinDelete.hidden = !on;
+    if (!on) {
+      selectedFiles.clear();
+      cabinGrid.querySelectorAll('.cabin-tile.selected').forEach((t) => t.classList.remove('selected'));
+    }
+    cabinGrid.querySelectorAll('.cabin-tile').forEach((t) => {
+      t.title = on ? '点一下选中' : '沉入深海';
+    });
+    refreshDeleteBtn();
+  }
+
+  function deleteSelected() {
+    const files = [...selectedFiles];
+    if (!files.length) return;
     const ok = window.confirm(
-      `彻底删除这张照片？\n\n${file}\n\n` +
+      `确定删除这 ${files.length} 张照片？\n\n` +
       `文件会从硬盘上直接删除，不进回收站，删了找不回来。`
     );
     if (!ok) return;
-    fetch(`/api/photos/${encodeURIComponent(file)}`, { method: 'DELETE' })
-      .then((r) => { if (!r.ok) throw new Error('bad'); return r.json(); })
-      .then(() => {
-        tileEl.remove();
-        if (!cabinGrid.querySelector('.cabin-tile')) loadCabin();
-        toast('照片已删除');
-      })
-      .catch(() => toast('没能删掉，稍后再试'));
+    cabinDelete.disabled = true;
+    cabinDelete.textContent = '删除中…';
+    let done = 0;
+    let fail = 0;
+    Promise.all(
+      files.map((f) =>
+        fetch(`/api/photos/${encodeURIComponent(f)}`, { method: 'DELETE' })
+          .then((r) => { if (!r.ok) throw new Error('bad'); done += 1; })
+          .catch(() => { fail += 1; })
+      )
+    ).then(() => {
+      setSelecting(false);
+      loadCabin();
+      toast(fail ? `删了 ${done} 张，${fail} 张没删掉` : `已删除 ${done} 张照片`);
+    });
   }
 
   // 点击网格照片：缩略图像气泡一样从抽屉飘出，缓缓沉向水母，下沉完成后入库
