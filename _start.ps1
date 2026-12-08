@@ -92,6 +92,10 @@ if (-not (Test-Path $readyFlag)) {
 
     & $venvPy -m pip install -r (Join-Path $root 'requirements.txt') -q -i $mirror
     if ($LASTEXITCODE -ne 0) {
+        Say '       镜像源不通，改用官方 PyPI 重试...' Yellow
+        & $venvPy -m pip install -r (Join-Path $root 'requirements.txt') -q
+    }
+    if ($LASTEXITCODE -ne 0) {
         Say ' [错误] 依赖安装失败，请检查网络后重新运行。' Red
         Read-Host '按回车退出'
         exit 1
@@ -114,7 +118,7 @@ $modelBin = Join-Path $root 'models\chinese-clip-vit-base-patch16\pytorch_model.
 $needModel = (-not (Test-Path $modelBin)) -or ((Get-Item $modelBin).Length -lt 100MB)
 if ($needModel) {
     Say ' [3/4] 首次运行：正在下载中文语义模型（约 718MB）...' Yellow
-    Say '       来源：hf-mirror.com，国内直连可用。'
+    Say '       走国内镜像，不通时会自动换官方源；都不需要代理。'
     & $venvPy -m pip install -q huggingface_hub -i $mirror
     & $venvPy (Join-Path $root 'download_model.py')
     if ($LASTEXITCODE -ne 0) {

@@ -85,7 +85,10 @@ _start.ps1             启动细节：等端口就绪后打开浏览器
 那是真的在加载 718MB 的模型，冷启动 30-90 秒是正常的。之后每次启动只需几秒。
 
 **模型下载失败**
-在项目根目录执行 `.venv\Scripts\python.exe download_model.py` 重试。它会走 hf-mirror.com 镜像；如果仍然不行，可以手动从 https://hf-mirror.com/OFA-Sys/chinese-clip-vit-base-patch16 下载 `pytorch_model.bin`、`config.json`、`preprocessor_config.json`、`vocab.txt` 放进 `models/chinese-clip-vit-base-patch16/`。
+在项目根目录执行 `.venv\Scripts\python.exe download_model.py` 重试。它默认走 hf-mirror.com，失败了会自动改试 huggingface.co；如果两边都不通，可以手动下载 `pytorch_model.bin`、`config.json`、`preprocessor_config.json`、`vocab.txt` 放进 `models/chinese-clip-vit-base-patch16/`。
+
+**全程需要代理吗**
+不需要。装依赖走清华源、PyTorch 走官方 CPU 源、模型走国内镜像，都是公开地址；程序平时运行不联网。
 
 **搜出来的东西不太对**
 语义检索吃的是「描述得具体」。比起「照片」这种词，试试「雨夜的十字路口」「桌上的台灯」。另外刚存入的照片如果文案是自动生成的，可以在记忆舱里补一句自己的描述，检索会准得多。

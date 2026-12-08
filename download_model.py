@@ -4,10 +4,12 @@
     python download_model.py          已存在则跳过
     python download_model.py --force  强制重新校验并补齐
 
-国内网络默认走 hf-mirror.com 镜像，无需配置代理。
+国内网络默认走 hf-mirror.com 镜像，镜像不通时自动改用官方源重试。
+两者都不需要代理。
 """
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -33,6 +35,10 @@ def model_ready() -> bool:
     return core.exists() and core.stat().st_size > MIN_BIN_SIZE
 
 
+MIRROR = "https://hf-mirror.com"
+OFFICIAL = "https://huggingface.co"
+
+
 def main() -> int:
     force = "--force" in sys.argv
 
@@ -40,7 +46,11 @@ def main() -> int:
         print(f"[模型] 已就绪：{MODEL_DIR}")
         return 0
 
-    os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+    # 用户自己设了 HF_ENDPOINT 就只用它，否则先试国内镜像
+    user_endpoint = os.environ.get("HF_ENDPOINT")
+    endpoint = user_endpoint or MIRROR
+    failed_over = os.environ.get("DIVE_MODEL_FALLBACK") == "1"
+    os.environ["HF_ENDPOINT"] = endpoint
 
     try:
         from huggingface_hub import snapshot_download
@@ -50,8 +60,8 @@ def main() -> int:
         return 1
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    print("[模型] 首次运行，正在下载中文语义模型（约 718MB），请保持网络畅通…")
-    print(f"[模型] 镜像：{os.environ['HF_ENDPOINT']}")
+    print(f"[模型] 正在下载中文语义模型（约 718MB），请保持网络畅通…")
+    print(f"[模型] 来源：{endpoint}")
     print(f"[模型] 目标：{MODEL_DIR}")
 
     try:
@@ -62,8 +72,18 @@ def main() -> int:
         )
     except Exception as exc:
         print(f"[模型] 下载失败：{exc}")
+        # 镜像不通时自动换官方源重试一次（子进程，避免模块缓存）
+        if not user_endpoint and not failed_over:
+            print(f"[模型] 改用官方源 {OFFICIAL} 重试一次…")
+            env = os.environ.copy()
+            env["DIVE_MODEL_FALLBACK"] = "1"
+            env["HF_ENDPOINT"] = OFFICIAL
+            code = subprocess.call([sys.executable, str(Path(__file__).resolve()), "--force"], env=env)
+            if code == 0 and model_ready():
+                print("[模型] 下载完成。")
+                return 0
         print("[模型] 可手动下载后放入上述目录：")
-        print(f"       https://hf-mirror.com/{REPO_ID}/tree/main")
+        print(f"       {endpoint}/{REPO_ID}/tree/main")
         print("       至少需要 config.json、preprocessor_config.json、vocab.txt、pytorch_model.bin")
         return 1
 
