@@ -701,20 +701,27 @@
     gap: 8px; margin-bottom: 14px;
   }
   .pf-row {
-    display: flex; align-items: center; gap: 6px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center; gap: 8px;
     padding: 8px 10px;
     border: 1px solid rgba(106, 155, 204, 0.14);
     border-radius: 12px;
     background: rgba(255, 255, 255, 0.03);
-    transition: border-color 0.3s ease, background 0.3s ease;
+    transition: border-color 0.35s ease, background 0.35s ease;
   }
+  /* 非当前行的悬停反馈保留 */
+  .pf-row:hover {
+    border-color: rgba(106, 155, 204, 0.3);
+    background: rgba(255, 255, 255, 0.05);
+  }
+  /* 当前档案：只留左侧 2px 竖线，不做整行高亮 */
   .pf-row.current {
-    border-color: rgba(106, 155, 204, 0.5);
-    background: rgba(106, 155, 204, 0.08);
+    border-left: 2px solid var(--accent-blue);
+    padding-left: 9px;
   }
   .pf-main {
-    flex: 1; min-width: 0;
-    display: flex; align-items: baseline; gap: 10px;
+    min-width: 0;
+    display: flex; align-items: baseline;
     background: none; border: none; padding: 0;
     cursor: pointer; text-align: left;
     font-family: var(--font-body); color: var(--ink-text);
@@ -723,18 +730,23 @@
     font-size: 13.5px; letter-spacing: 1px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .pf-count { font-size: 11px; color: var(--ink-faint); letter-spacing: 0.5px; flex-shrink: 0; }
+  .pf-row.current .pf-name { font-weight: 600; }
+  .pf-count { font-size: 11px; color: var(--ink-faint); letter-spacing: 0.5px; white-space: nowrap; }
+  .pf-acts { display: flex; align-items: center; gap: 2px; }
   .pf-act {
-    background: none; border: none;
+    width: 26px; height: 26px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; border: none; border-radius: 8px;
     color: var(--ink-faint);
     font-family: var(--font-body);
-    font-size: 11px; letter-spacing: 1px;
-    cursor: pointer; padding: 4px 6px; border-radius: 8px;
-    flex-shrink: 0;
+    font-size: 14px; line-height: 1;
+    cursor: pointer; flex-shrink: 0;
     transition: color 0.3s ease, background 0.3s ease;
   }
-  .pf-act:hover { color: var(--ink-text); background: rgba(106, 155, 204, 0.12); }
+  .pf-act:hover { color: var(--accent-blue); background: rgba(106, 155, 204, 0.12); }
   .pf-act.danger:hover { color: var(--accent-orange); background: rgba(217, 119, 87, 0.12); }
+  /* 改名过程中的文字按钮不受图标宽度限制 */
+  .pf-act.pf-text { width: auto; padding: 0 8px; font-size: 11.5px; letter-spacing: 0.5px; }
   .pf-rename {
     flex: 1; min-width: 0;
     padding: 6px 10px;
@@ -750,7 +762,30 @@
     font-size: 12px; color: var(--ink-faint);
     letter-spacing: 0.8px; text-align: center;
   }
-  #profile-new { display: flex; gap: 8px; flex-shrink: 0; }
+  /* 新建入口：列表顶部的虚线框按钮，点击后在下方展开输入行 */
+  #profile-new-toggle {
+    display: flex; align-items: center; justify-content: center;
+    width: 100%; height: 44px; box-sizing: border-box;
+    margin-bottom: 10px; flex-shrink: 0;
+    background: rgba(106, 155, 204, 0.04);
+    border: 1px dashed rgba(106, 155, 204, 0.32);
+    border-radius: 12px;
+    color: var(--ink-muted);
+    font-family: var(--font-body); font-size: 12.5px; letter-spacing: 1px;
+    cursor: pointer;
+    transition: border-color 0.35s ease, color 0.35s ease, background 0.35s ease;
+  }
+  #profile-new-toggle:hover {
+    color: var(--ink-text);
+    border-color: rgba(106, 155, 204, 0.6);
+    background: rgba(106, 155, 204, 0.08);
+  }
+  #profile-new { display: none; gap: 8px; flex-shrink: 0; margin-bottom: 10px; }
+  #profile-new.open { display: flex; animation: pfNewIn 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+  @keyframes pfNewIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
   #profile-new-input {
     flex: 1; min-width: 0;
     padding: 9px 12px;
@@ -1046,11 +1081,12 @@
     <span id="profile-title">档案</span>
     <button id="profile-close" type="button" aria-label="关闭">×</button>
   </div>
-  <div id="profile-list"></div>
+  <button id="profile-new-toggle" type="button">＋ 新建档案</button>
   <div id="profile-new">
     <input id="profile-new-input" type="text" maxlength="24" placeholder="新档案名，例如：生活 / 工作">
     <button id="profile-new-btn" type="button">新建</button>
   </div>
+  <div id="profile-list"></div>
 </section>
 <input id="album-input" type="file" accept="image/*" hidden>
 <div id="sink-toast">记忆已存入深海</div>
@@ -1529,6 +1565,7 @@
   // ===== 潜航员认证：账号存 localStorage，照片按账号隔离 =====
   const ACCOUNT_KEY = 'dive_account';
   const PHOTO_OWNERS_KEY = 'dive_photo_owners';
+  const PROFILE_INDEX_KEY = 'photos_index'; // 显式档案名清单，空档案也能显示
   let currentAccount = null;
 
   const loginCard = document.getElementById('login-card');
@@ -1570,6 +1607,15 @@
   }
 
   function enterSea(account) {
+    // 首次进入：档案清单为空时静默建「生活」并切过去，不弹任何提示
+    const index = readProfileIndex();
+    if (!index.length) {
+      writeProfileIndex(['生活']);
+      account = '生活';
+    } else if (index.indexOf(account) === -1) {
+      // 从登录框进来的新代号也记进清单，避免它空着时不显示
+      writeProfileIndex(index.concat(account));
+    }
     currentAccount = account;
     try { localStorage.setItem(ACCOUNT_KEY, account); } catch (e) {}
     loginError.textContent = '';
@@ -1608,6 +1654,11 @@
     if (saved) {
       currentAccount = saved;
       loginAccount.value = saved;
+      // 老用户：只把清单补齐，绝不调用 switchProfile、不改 currentAccount
+      if (!readProfileIndex().length) writeProfileIndex(['生活']);
+      if (readProfileIndex().indexOf(saved) === -1) {
+        writeProfileIndex(readProfileIndex().concat(saved));
+      }
       document.body.classList.remove('locked');
       document.body.classList.add('entered');
     } else {
@@ -1638,14 +1689,30 @@
   const profileBackdrop = document.getElementById('profile-backdrop');
   const profileListEl = document.getElementById('profile-list');
   const profileClose = document.getElementById('profile-close');
+  const profileNew = document.getElementById('profile-new');
+  const profileNewToggle = document.getElementById('profile-new-toggle');
   const profileNewInput = document.getElementById('profile-new-input');
   const profileNewBtn = document.getElementById('profile-new-btn');
 
+  function readProfileIndex() {
+    return readStore(PROFILE_INDEX_KEY, [])
+      .filter((name) => typeof name === 'string' && name.trim())
+      .map((name) => name.trim());
+  }
+
+  function writeProfileIndex(list) {
+    writeStore(PROFILE_INDEX_KEY, [...new Set(
+      list.filter((name) => typeof name === 'string' && name.trim()).map((name) => name.trim())
+    )]);
+  }
+
   function listProfiles() {
-    const names = new Set();
+    // 显式清单 ∪ 老的 photos_ 键反推（兼容历史数据），去重去空后按中文排序
+    const names = new Set(readProfileIndex());
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
+        if (key === PROFILE_INDEX_KEY) continue; // 清单本身不是档案
         if (key && key.indexOf(PROFILE_PREFIX) === 0) names.add(key.slice(PROFILE_PREFIX.length));
       }
     } catch (e) {}
@@ -1655,6 +1722,7 @@
   }
 
   function openProfile() {
+    setNewProfileOpen(false);
     renderProfiles();
     profileBackdrop.classList.add('open');
     profilePanel.classList.add('open');
@@ -1670,7 +1738,7 @@
     if (!names.length) {
       const empty = document.createElement('p');
       empty.id = 'profile-empty';
-      empty.textContent = '还没有档案，在下面起个名字就能建一个。';
+      empty.textContent = '还没有档案，点上面的「＋ 新建档案」就能建一个。';
       profileListEl.appendChild(empty);
       return;
     }
@@ -1678,32 +1746,45 @@
       const row = document.createElement('div');
       row.className = 'pf-row' + (name === currentAccount ? ' current' : '');
 
+      // 第一列：档案名（点击切换）
       const main = document.createElement('button');
       main.type = 'button';
       main.className = 'pf-main';
+      main.title = name === currentAccount ? '当前档案' : '切换到档案 ' + name;
       const title = document.createElement('span');
       title.className = 'pf-name';
       title.textContent = name;
+      main.appendChild(title);
+      main.addEventListener('click', () => switchProfile(name));
+
+      // 第二列：张数
+      const total = readStore(PROFILE_PREFIX + name, []).length;
       const count = document.createElement('span');
       count.className = 'pf-count';
-      const total = readStore(PROFILE_PREFIX + name, []).length;
-      count.textContent = (name === currentAccount ? '当前 · ' : '') + total + ' 张';
-      main.append(title, count);
-      main.addEventListener('click', () => switchProfile(name));
+      count.textContent = total + ' 张' + (name === currentAccount ? ' · 当前' : '');
+
+      // 第三列：改名 / 删除图标
+      const acts = document.createElement('div');
+      acts.className = 'pf-acts';
 
       const rename = document.createElement('button');
       rename.type = 'button';
       rename.className = 'pf-act';
-      rename.textContent = '改名';
+      rename.textContent = '✎';
+      rename.title = '改名';
+      rename.setAttribute('aria-label', '改名');
       rename.addEventListener('click', () => startRename(row, name));
 
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'pf-act danger';
-      del.textContent = '删除';
+      del.textContent = '×';
+      del.title = '删除';
+      del.setAttribute('aria-label', '删除');
       del.addEventListener('click', () => removeProfile(name));
 
-      row.append(main, rename, del);
+      acts.append(rename, del);
+      row.append(main, count, acts);
       profileListEl.appendChild(row);
     }
   }
@@ -1715,9 +1796,9 @@
     input.maxLength = 24;
     input.value = name;
     const ok = document.createElement('button');
-    ok.type = 'button'; ok.className = 'pf-act'; ok.textContent = '确定';
+    ok.type = 'button'; ok.className = 'pf-act pf-text'; ok.textContent = '确定';
     const cancel = document.createElement('button');
-    cancel.type = 'button'; cancel.className = 'pf-act'; cancel.textContent = '取消';
+    cancel.type = 'button'; cancel.className = 'pf-act pf-text'; cancel.textContent = '取消';
     const commit = () => {
       const value = input.value.trim();
       if (!value) { renderProfiles(); return; }
@@ -1737,6 +1818,8 @@
   function renameProfile(oldName, newName) {
     if (newName === oldName) { renderProfiles(); return; }
     if (listProfiles().includes(newName)) { toast('这个档案名已经有人用了'); renderProfiles(); return; }
+    // 同步显式清单：替换旧名，避免列表出现重复项
+    writeProfileIndex(readProfileIndex().map((n) => (n === oldName ? newName : n)));
     writeStore(PROFILE_PREFIX + newName, readStore(PROFILE_PREFIX + oldName, []));
     try { localStorage.removeItem(PROFILE_PREFIX + oldName); } catch (e) {}
     const owners = photoOwners();
@@ -1756,9 +1839,10 @@
 
   function removeProfile(name) {
     const total = readStore(PROFILE_PREFIX + name, []).length;
-    const ok = window.confirm('删除档案「' + name + '」？\n该档案下的 ' + total + ' 条记录会一并清除，photos 目录里的图片文件不会被删除。');
+    const ok = window.confirm('删除档案「' + name + '」？\n该档案下的 ' + total + ' 条记录会一并清除，photos 目录里的图片文件不会被删除。\n（照片文件仍留在 photos 目录，不会丢）');
     if (!ok) return;
     try { localStorage.removeItem(PROFILE_PREFIX + name); } catch (e) {}
+    writeProfileIndex(readProfileIndex().filter((n) => n !== name));
     const wasCurrent = currentAccount === name;
     if (wasCurrent) { leaveSea(); loginAccount.value = ''; }
     closeProfile();
@@ -1785,16 +1869,34 @@
     const name = profileNewInput.value.trim();
     if (!name) { toast('先给新档案起个名字'); return; }
     if (listProfiles().includes(name)) { toast('这个档案名已经有人用了'); return; }
+    writeProfileIndex(readProfileIndex().concat(name));
     profileNewInput.value = '';
+    setNewProfileOpen(false);
     switchProfile(name);
   }
+
+  // 新建入口的展开 / 收起
+  let newProfileOpen = false;
+  function setNewProfileOpen(open) {
+    newProfileOpen = open;
+    profileNew.classList.toggle('open', open);
+    profileNewToggle.textContent = open ? '收起' : '＋ 新建档案';
+    if (open) {
+      setTimeout(() => profileNewInput.focus(), 40);
+    } else {
+      profileNewInput.value = '';
+    }
+  }
+  function toggleNewProfile() { setNewProfileOpen(!newProfileOpen); }
 
   profileBtn.addEventListener('click', openProfile);
   profileClose.addEventListener('click', closeProfile);
   profileBackdrop.addEventListener('click', closeProfile);
+  profileNewToggle.addEventListener('click', toggleNewProfile);
   profileNewBtn.addEventListener('click', createProfile);
   profileNewInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); createProfile(); }
+    if (e.key === 'Escape') { e.stopPropagation(); setNewProfileOpen(false); }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && profilePanel.classList.contains('open')) closeProfile();
