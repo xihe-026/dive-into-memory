@@ -107,7 +107,7 @@ if (-not (Test-Path $readyFlag)) {
 
 # ---------- 2. 已经在跑？ ----------
 try {
-    $null = Invoke-WebRequest -Uri "$baseUrl/api/library" -UseBasicParsing -TimeoutSec 2
+    $null = Invoke-WebRequest -Uri "$baseUrl/" -UseBasicParsing -TimeoutSec 2
     Say ' [潜忆] 服务已在运行，直接打开浏览器...' Cyan
     Start-Process $baseUrl
     exit 0
@@ -147,7 +147,7 @@ do {
     $tries++
     Start-Sleep -Seconds 3
     try {
-        $null = Invoke-WebRequest -Uri "$baseUrl/api/library" -UseBasicParsing -TimeoutSec 2
+        $null = Invoke-WebRequest -Uri "$baseUrl/" -UseBasicParsing -TimeoutSec 2
         Say ''
         Say " [潜忆] 已就绪（$($tries * 3) 秒），正在打开浏览器..." Green
         Start-Process $baseUrl
