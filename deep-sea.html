@@ -351,12 +351,107 @@
     pointer-events: none;
   }
 
+  /* 天空 / 海面分界：界线以上（水面上方）偏亮偏冷，以下（水下）迅速转暗，
+     让画面能一眼读出「上面是天空、下面是海水」。与海平面同一时刻淡入。 */
+  .intro-sky {
+    position: absolute; left: 0; right: 0; top: 0; height: 50%;
+    background:
+      /* 贴着海面的夕阳余晖：整幅画面最大的一块暖色 */
+      radial-gradient(ellipse 96% 60% at 50% 100%, rgba(255, 196, 142, 0.6) 0%, rgba(255, 196, 142, 0) 66%),
+      /* 黄昏天空：天顶蓝紫 → 粉紫 → 橘粉 → 地平线暖金，不再是夜色 */
+      linear-gradient(180deg,
+        #2a3558 0%,
+        #47507e 22%,
+        #807092 44%,
+        #c38e8c 62%,
+        #eaa97e 76%,
+        #f6c592 84%,
+        #f6c592 100%);
+    opacity: 0;
+    animation: introGlow 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
+  }
+  .intro-water {
+    position: absolute; left: 0; right: 0; top: 50%; bottom: 0;
+    background:
+      /* 水面映着天边的暖霞，比刚才更明显一点 */
+      radial-gradient(ellipse 84% 34% at 50% 0%, rgba(236, 168, 124, 0.36) 0%, rgba(236, 168, 124, 0) 70%),
+      linear-gradient(180deg,
+        #2b4462 0%,
+        #17304a 24%,
+        #0c1a2a 56%,
+        #060c12 100%);
+    opacity: 0;
+    animation: introGlow 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
+  }
+
+  /* 海面波浪：三层内联 SVG 正弦波。
+     viewBox 宽 2400，元素宽 200%；向左平移自身一半（=1200 单位）时正好是整数个周期，所以循环无缝。
+     三层速度不同形成视差：远层慢而碎，近层快而长。 */
+  .intro-waves {
+    position: absolute; left: 0; right: 0; top: 50%; bottom: 0;
+    overflow: hidden; pointer-events: none;
+    opacity: 0;                 /* 与天空、海面同一时刻淡入，不在纯色阶段抢戏 */
+    animation: introGlow 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
+  }
+  .intro-wave {
+    position: absolute; left: 0;
+    width: 200%; display: block;
+    animation: introWaveDrift var(--dur) linear infinite;
+  }
+  /* 波幅和波长都放大：viewBox 高 300、波浪只占上面 100，所以起伏 = height 的 1/3。
+     远层波峰高过海平线 8vh、波谷低到 12vh —— 天和海的交界完全由浪的轮廓决定，没有直边。 */
+  .intro-wave.w1 { top: -8vh;  height: 60vh; --dur: 12s; }
+  .intro-wave.w2 { top:  0vh;  height: 75vh; --dur: 8s;  }
+  .intro-wave.w3 { top:  9vh;  height: 90vh; --dur: 5s;  }
+  .intro-wave.w1 path { fill: #2f4c6b; }
+  .intro-wave.w2 path { fill: #1c3550; }
+  .intro-wave.w3 path { fill: #0f2238; }
+  /* 浪尖亮边：与 w1 同一条路径、同位置、同速度，只描边不填充。
+     它才是真正的「分界线」——跟着浪起伏，而不是一把直尺。 */
+  .intro-wave.edge { filter: blur(3px); }
+  .intro-wave.edge path {
+    fill: none;
+    stroke: rgba(255, 232, 208, 0.8);
+    stroke-width: 7;
+    stroke-linecap: round;
+  }
+  @keyframes introWaveDrift {
+    from { transform: translateX(0); }
+    to   { transform: translateX(-50%); }
+  }
+
+  /* 海面波光：几条细长反光，缓慢横向滑过并明灭 */
+  .intro-glints {
+    position: absolute; left: 0; right: 0; top: 50%; bottom: 0;
+    overflow: hidden; pointer-events: none;
+    opacity: 0;
+    animation: introGlow 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
+  }
+  .intro-glints i {
+    position: absolute; top: var(--y); left: var(--x);
+    width: var(--w); height: 8px;
+    border-radius: 50%;
+    /* 光斑而不是线：中间亮、四周化开，配合 blur 让边缘完全融进水里 */
+    background: radial-gradient(ellipse 50% 50% at 50% 50%,
+      rgba(255, 228, 200, 0.46) 0%,
+      rgba(255, 228, 200, 0.14) 55%,
+      rgba(255, 228, 200, 0) 100%);
+    filter: blur(5px);
+    opacity: 0;
+    animation: introGlint var(--dur) ease-in-out var(--dl) infinite;
+  }
+  @keyframes introGlint {
+    0%   { opacity: 0;    transform: translateX(-7vw) scaleX(0.6); }
+    42%  { opacity: 0.7; }
+    100% { opacity: 0;    transform: translateX(7vw)  scaleX(1.25); }
+  }
+
   /* 0.9–1.8s：从纯色里透出海面的光带（只做氛围，很淡） */
   .intro-glow {
     position: absolute; inset: 0;
     background:
-      radial-gradient(ellipse 70% 26% at 50% 50%, rgba(106, 155, 204, 0.16), rgba(106, 155, 204, 0) 70%),
-      linear-gradient(180deg, rgba(11, 19, 27, 0) 0%, rgba(11, 19, 27, 0.55) 46%, rgba(6, 12, 18, 0.9) 100%);
+      radial-gradient(ellipse 72% 24% at 50% 50%, rgba(255, 204, 150, 0.3), rgba(255, 204, 150, 0) 72%),
+      radial-gradient(ellipse 96% 40% at 50% 50%, rgba(106, 155, 204, 0.14), rgba(106, 155, 204, 0) 74%);
     opacity: 0;
     animation: introGlow 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
   }
@@ -365,28 +460,28 @@
   /* 海平面：一条被 blur 糊掉的水平亮线，从中间向两侧拉开（锐利的海平面像 PPT） */
   .intro-horizon {
     position: absolute; left: 50%; top: 50%;
-    width: min(92vw, 1180px); height: 3px;
+    width: min(92vw, 1180px); height: 6px;
     transform: translate(-50%, -50%) scaleX(0);
     background: linear-gradient(90deg,
-      rgba(106, 155, 204, 0) 0%,
-      rgba(106, 155, 204, 0.75) 22%,
-      rgba(234, 247, 247, 0.95) 50%,
-      rgba(106, 155, 204, 0.75) 78%,
-      rgba(106, 155, 204, 0) 100%);
-    filter: blur(10px);            /* 需求要求至少 8px */
+      rgba(255, 226, 198, 0) 0%,
+      rgba(246, 206, 172, 0.7) 22%,
+      rgba(255, 246, 234, 0.96) 50%,
+      rgba(246, 206, 172, 0.7) 78%,
+      rgba(255, 226, 198, 0) 100%);
+    filter: blur(24px);            /* 不再是一条线，而是一片贴着海面的朦胧光带 */
     opacity: 0;
     animation: introHorizon 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
   }
   .intro-horizon::after {           /* 外圈再糊一层柔光 */
     content: "";
-    position: absolute; left: 0; right: 0; top: -18px; bottom: -18px;
+    position: absolute; left: 0; right: 0; top: -22px; bottom: -22px;
     background: inherit;
-    filter: blur(18px);
-    opacity: 0.55;
+    filter: blur(32px);
+    opacity: 0.42;
   }
   @keyframes introHorizon {
     from { transform: translate(-50%, -50%) scaleX(0); opacity: 0; }
-    to   { transform: translate(-50%, -50%) scaleX(1); opacity: 1; }
+    to   { transform: translate(-50%, -50%) scaleX(1); opacity: 0.8; }
   }
 
   /* 1.8–3.0s：海平面下方透出的光柱，两层错位叠加，缓慢下移，opacity 0.12 */
@@ -416,6 +511,34 @@
   @keyframes introShaft {
     from { opacity: 0; transform: translate(-50%, -4vh); }
     to   { opacity: 0.12; transform: translate(-50%, 6vh); }
+  }
+
+  /* 背景气泡群：真实海水里那种——数量多、大小不一、速度不同、各自漂移。
+     只在海面以下活动（容器就是下半屏），升到水面附近淡出，绝不越过海平线。
+     用负 animation-delay，开场第一帧就已经有气泡在半空中，不是从零开始冒。 */
+  .intro-bubbles { position: absolute; left: 0; right: 0; top: 50%; bottom: 0; overflow: hidden; pointer-events: none; }
+  .intro-bubbles i {
+    position: absolute;
+    left: var(--x);
+    bottom: -8vh;
+    width: var(--s); height: var(--s);
+    margin-left: calc(var(--s) * -0.5);
+    border-radius: 50%;
+    background: radial-gradient(circle at 34% 30%,
+      rgba(255, 255, 255, 0.62) 0%,
+      rgba(170, 214, 236, 0.22) 40%,
+      rgba(106, 155, 204, 0.08) 68%,
+      rgba(106, 155, 204, 0) 100%);
+    box-shadow: inset 0 0 4px rgba(255, 255, 255, 0.26);
+    opacity: 0;
+    animation: introMiniRise var(--d) linear var(--dl) infinite;
+  }
+  @keyframes introMiniRise {
+    0%   { transform: translate(0, 0) scale(0.86); opacity: 0; }
+    10%  { opacity: var(--o, 0.5); }
+    74%  { opacity: var(--o, 0.5); }
+    92%  { transform: translate(var(--dr, 0px), -54vh) scale(1.1); opacity: 0; }
+    100% { transform: translate(var(--dr, 0px), -58vh) scale(1.1); opacity: 0; }
   }
 
   /* 0.0–0.9s：一颗气泡从底部升起（外层上升，内层左右摆动——直线上升是电梯） */
@@ -478,31 +601,33 @@
     100% { transform: translate(var(--dx, 0px), var(--dy, 40px)) scale(1); opacity: 0; }
   }
 
-  /* 1.8–3.0s：标题从水平线下方浮上来，字距 0.3em 收到 0.06em（最出效果的一下） */
+  /* 1.8–3.0s：标题从水里浮上来，穿过海面升到天空；字距 0.3em 收到 0.06em（最出效果的一下） */
   .intro-copy {
-    position: absolute; left: 50%; top: calc(50% + 7vh);
-    transform: translateX(-50%);
-    display: flex; flex-direction: column; align-items: center;
-    gap: 18px;
+    position: absolute; left: 0; right: 0; top: 0; height: 50%;  /* 整块占据天空区 */
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding-bottom: 2vh;                /* 略往上收，别贴着海面线 */
+    gap: 22px;
     text-align: center;
+    pointer-events: none;
   }
   .intro-title {
     margin: 0;
     font-family: var(--font-heading);   /* 沿用 hero-title 的字体栈 */
     font-weight: 300;
-    font-size: clamp(42px, 7vw, 78px);  /* 移动端不小于 42px */
-    line-height: 1.15;
+    font-size: clamp(54px, 9.5vw, 126px);
+    line-height: 1.05;
     white-space: nowrap;                /* 375px 下不折行 */
-    color: rgba(255, 255, 255, 0.9);
+    color: rgba(255, 255, 255, 0.96);
     text-shadow:
-      0 0 22px rgba(106, 155, 204, 0.55),
-      0 0 64px rgba(106, 155, 204, 0.28),
-      0 0 2px rgba(255, 255, 255, 0.35);
+      0 2px 22px rgba(14, 22, 40, 0.5),
+      0 0 30px rgba(255, 224, 190, 0.55),
+      0 0 80px rgba(106, 155, 204, 0.25),
+      0 0 2px rgba(255, 255, 255, 0.4);
     opacity: 0;
     animation: introTitle 1200ms cubic-bezier(0.22, 1, 0.36, 1) 1800ms both;
   }
   @keyframes introTitle {
-    from { opacity: 0; letter-spacing: 0.3em;  text-indent: 0.3em;  transform: translateY(8vh); }
+    from { opacity: 0; letter-spacing: 0.3em;  text-indent: 0.3em;  transform: translateY(26vh); }
     to   { opacity: 1; letter-spacing: 0.06em; text-indent: 0.06em; transform: translateY(0); }
   }
 
@@ -511,11 +636,13 @@
     margin: 0;
     font-family: var(--font-serif);
     font-weight: 400;
-    font-size: clamp(14px, 1.7vw, 17px);
-    letter-spacing: normal;
+    font-size: clamp(16px, 2.2vw, 23px);
+    letter-spacing: 0.04em;
     white-space: nowrap;
-    color: rgba(250, 249, 245, 0.62);
-    text-shadow: 0 0 14px rgba(106, 155, 204, 0.3);
+    color: rgba(255, 251, 245, 0.9);
+    text-shadow:
+      0 1px 12px rgba(14, 22, 40, 0.6),
+      0 0 14px rgba(106, 155, 204, 0.2);
     opacity: 0;
     animation: introFade 600ms cubic-bezier(0.22, 1, 0.36, 1) 3000ms both;
   }
@@ -524,32 +651,53 @@
     to   { opacity: 1; transform: translateY(0); }
   }
 
-  /* 3.6–4.2s：底部浮出「开始下潜」，玻璃拟态 */
+  /* 3.6–4.2s：海面下方浮出「开始下潜」
+     胶囊形 + 暖白细描边 + 深色半透明底：
+     底色让它「沉」进浪里而不是浮在浪上，描边取天光色与黄昏呼应，字号放大到能一眼读到。 */
   #intro-start {
-    position: absolute; left: 50%; bottom: 12vh;
+    position: absolute; left: 50%; top: calc(50% + 6vh);
     transform: translateX(-50%);
-    height: 44px; padding: 0 30px;
-    border-radius: 12px;
+    display: inline-flex; align-items: center;
+    height: 56px; padding: 0 36px;
+    border-radius: 28px;
     font-family: inherit;
-    font-size: 14px;
-    letter-spacing: 0.22em; text-indent: 0.22em;
-    color: var(--ink-text);
-    background: var(--glass-bg);
-    border: 1px solid var(--glass-border);
-    backdrop-filter: blur(10px);
+    font-size: 18px;
+    letter-spacing: 0.28em;
+    color: rgba(255, 248, 240, 0.96);
+    background: rgba(8, 20, 36, 0.46);
+    border: 1.5px solid rgba(255, 228, 200, 0.55);
+    backdrop-filter: blur(8px);
     cursor: pointer;
     opacity: 0;
-    box-shadow: 0 0 12px rgba(106, 155, 204, 0.12);
+    box-shadow:
+      0 8px 28px rgba(3, 8, 15, 0.5),
+      inset 0 0 20px rgba(255, 228, 200, 0.07);
     animation: introBtnIn 600ms cubic-bezier(0.22, 1, 0.36, 1) 3600ms both;
     transition: box-shadow 400ms cubic-bezier(0.22, 1, 0.36, 1),
                 border-color 400ms cubic-bezier(0.22, 1, 0.36, 1),
-                color 400ms cubic-bezier(0.22, 1, 0.36, 1);
+                background-color 400ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  /* hover 时辉光增强：扩到 24px、#6a9bcc 22% 透明 */
   #intro-start:hover, #intro-start:focus-visible {
-    border-color: rgba(106, 155, 204, 0.5);
-    box-shadow: 0 0 24px rgba(106, 155, 204, 0.22);
+    border-color: rgba(255, 236, 214, 0.95);
+    background: rgba(14, 32, 54, 0.62);
+    box-shadow:
+      0 8px 30px rgba(3, 8, 15, 0.55),
+      0 0 30px rgba(255, 214, 170, 0.3),
+      inset 0 0 22px rgba(255, 228, 200, 0.12);
     outline: none;
+  }
+  /* 文字右侧的小箭头：暗示「往下」，hover 时跟着下移 */
+  #intro-start::after {
+    content: "";
+    width: 8px; height: 8px;
+    margin-left: 16px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #intro-start:hover::after, #intro-start:focus-visible::after {
+    transform: translateY(3px) rotate(45deg);
   }
   /* 入场动画自带 translateX(-50%)，避免 fill-mode 覆盖居中位移 */
   @keyframes introBtnIn {
@@ -1291,10 +1439,49 @@
 
 <!-- ============ 开场层：海面 → 潜忆标题 → 露出登录卡（DOM + CSS 实现，无第三方库） ============ -->
 <div id="intro-sea" role="dialog" aria-label="潜忆开场">
-  <div class="intro-glow" aria-hidden="true"></div>
+  <div class="intro-sky" aria-hidden="true"></div>
   <div class="intro-horizon" aria-hidden="true"></div>
+  <div class="intro-water" aria-hidden="true"></div>
+  <div class="intro-waves" aria-hidden="true">
+    <svg class="intro-wave w1" viewBox="0 0 2400 300" preserveAspectRatio="none">
+      <path d="M0,50 Q300,0 600,50 T1200,50 T1800,50 T2400,50 V300 H0 Z"/>
+    </svg>
+    <svg class="intro-wave w1 edge" viewBox="0 0 2400 300" preserveAspectRatio="none">
+      <path d="M0,50 Q300,0 600,50 T1200,50 T1800,50 T2400,50"/>
+    </svg>
+    <svg class="intro-wave w2" viewBox="0 0 2400 300" preserveAspectRatio="none">
+      <path d="M0,50 Q150,5 300,50 T600,50 T900,50 T1200,50 T1500,50 T1800,50 T2100,50 T2400,50 V300 H0 Z"/>
+    </svg>
+    <svg class="intro-wave w3" viewBox="0 0 2400 300" preserveAspectRatio="none">
+      <path d="M0,50 Q300,0 600,50 T1200,50 T1800,50 T2400,50 V300 H0 Z"/>
+    </svg>
+  </div>
+  <div class="intro-glints" aria-hidden="true">
+    <i style="--y:2.2vh;--w:16vw;--x:12%;--dur:5.4s;--dl:-1.3s"></i>
+    <i style="--y:4.8vh;--w:11vw;--x:58%;--dur:6.8s;--dl:-3.1s"></i>
+    <i style="--y:7.6vh;--w:20vw;--x:34%;--dur:7.6s;--dl:-5.2s"></i>
+    <i style="--y:11.5vh;--w:13vw;--x:70%;--dur:6.1s;--dl:-2.4s"></i>
+    <i style="--y:16vh;--w:18vw;--x:8%;--dur:8.3s;--dl:-6.7s"></i>
+  </div>
+  <div class="intro-glow" aria-hidden="true"></div>
   <div class="intro-shaft a" aria-hidden="true"></div>
   <div class="intro-shaft b" aria-hidden="true"></div>
+  <div class="intro-bubbles" aria-hidden="true">
+    <i style="--x:8%;--s:7px;--d:8.4s;--dl:-2.6s;--dr:18px;--o:.45"></i>
+    <i style="--x:16%;--s:4px;--d:6.2s;--dl:-4.1s;--dr:-12px;--o:.34"></i>
+    <i style="--x:24%;--s:11px;--d:9.6s;--dl:-1.2s;--dr:26px;--o:.52"></i>
+    <i style="--x:32%;--s:5px;--d:7.1s;--dl:-5.4s;--dr:-18px;--o:.4"></i>
+    <i style="--x:40%;--s:8px;--d:10.2s;--dl:-3.3s;--dr:14px;--o:.48"></i>
+    <i style="--x:52%;--s:4px;--d:6.8s;--dl:-6.2s;--dr:-10px;--o:.3"></i>
+    <i style="--x:60%;--s:9px;--d:8.8s;--dl:-2.2s;--dr:-22px;--o:.46"></i>
+    <i style="--x:68%;--s:6px;--d:7.6s;--dl:-4.8s;--dr:16px;--o:.42"></i>
+    <i style="--x:76%;--s:13px;--d:11.4s;--dl:-1.6s;--dr:-28px;--o:.48"></i>
+    <i style="--x:84%;--s:5px;--d:6.5s;--dl:-5.9s;--dr:12px;--o:.36"></i>
+    <i style="--x:91%;--s:8px;--d:9.1s;--dl:-3.8s;--dr:-16px;--o:.44"></i>
+    <i style="--x:96%;--s:4px;--d:7.2s;--dl:-2.9s;--dr:10px;--o:.3"></i>
+    <i style="--x:3%;--s:10px;--d:10.6s;--dl:-7.1s;--dr:20px;--o:.38"></i>
+    <i style="--x:44%;--s:6px;--d:12.2s;--dl:-5.1s;--dr:-24px;--o:.4"></i>
+  </div>
   <div class="intro-bubble" aria-hidden="true"></div>
   <div class="intro-burst" aria-hidden="true">
     <i style="--dx:-88px;--dy:34px;--s:7px"></i>
