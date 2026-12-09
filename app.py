@@ -1,19 +1,27 @@
 """潜忆 Dive into Memory — 极简语义检索原型后端."""
 
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 
+import db
 from engine import PHOTO_DIR, PHOTO_EXTS, ROOT, ClipEngine, PhotoIndex, ocr_image
 
 STATIC_DIR = ROOT / "static"
 index: PhotoIndex | None = None
+
+# 建表（幂等）：首次启动自动创建 data/qianyi.db
+db.init_db()
+
+# 登录态 Cookie 名
+COOKIE_NAME = "qianyi_token"
 
 
 @asynccontextmanager
@@ -35,6 +43,80 @@ class SearchRequest(BaseModel):
     top_k: int = 12
 
 
+class AuthRequest(BaseModel):
+    username: str
+    password: str
+
+
+def _set_login_cookie(response: Response, request: Request, token: str) -> None:
+    """下发 Cookie：httponly + lax；https 下自动加 secure."""
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        max_age=db.SESSION_DAYS * 24 * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+    )
+
+
+def _current_user(request: Request) -> dict:
+    """鉴权依赖：Cookie 里的 token 有效才放行，否则 401."""
+    user = db.get_session_user(request.cookies.get(COOKIE_NAME, ""))
+    if user is None:
+        raise HTTPException(401, "先报上代号")
+    return user
+
+
+@app.post("/api/auth/register")
+def register(req: AuthRequest, request: Request, response: Response) -> dict:
+    """注册：代号 2–24 位中英文/数字/下划线，密钥至少 4 位."""
+    username = (req.username or "").strip()
+    if not db.valid_username(username):
+        raise HTTPException(400, "代号需为 2–24 位中英文、数字或下划线")
+    if len(req.password or "") < 4:
+        raise HTTPException(400, "密钥至少 4 位")
+    if db.get_user(username) is not None:
+        raise HTTPException(409, "这个代号已经有人下潜过了")
+    try:
+        user_id = db.create_user(username, req.password)
+    except sqlite3.IntegrityError:
+        # 并发注册同名时兜底
+        raise HTTPException(409, "这个代号已经有人下潜过了")
+    token = db.create_session(user_id)
+    _set_login_cookie(response, request, token)
+    return {"username": username, "token": token}
+
+
+@app.post("/api/auth/login")
+def login(req: AuthRequest, request: Request, response: Response) -> dict:
+    """登录：成功返回 username + token，并写入 Cookie."""
+    username = (req.username or "").strip()
+    row = db.get_user(username)
+    if row is None or not db.verify_password(req.password or "", row["salt"], row["pass_hash"]):
+        raise HTTPException(401, "代号或密钥不对")
+    token = db.create_session(int(row["id"]))
+    _set_login_cookie(response, request, token)
+    return {"username": row["username"], "token": token}
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response) -> dict:
+    """退出：删掉当前 token 并清 Cookie."""
+    token = request.cookies.get(COOKIE_NAME, "")
+    if token:
+        db.delete_session(token)
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def me(user: dict = Depends(_current_user)) -> dict:
+    """当前登录用户."""
+    return {"username": user["username"]}
+
+
 @app.get("/")
 def homepage() -> FileResponse:
     """深海场景即主界面：检索输入框直接嵌在深海画面里."""
@@ -47,20 +129,38 @@ def classic() -> FileResponse:
 
 
 @app.get("/api/library")
-def library() -> dict:
+def library(user: dict = Depends(_current_user)) -> dict:
+    """只返回「当前用户自己的」+「无归属历史照片」；别人的不返回."""
     if index is None:
         raise HTTPException(503, "索引尚未就绪")
-    return {"total": len(index.photos), "photos": index.library()}
+    owners = db.get_all_owners()
+    photos = [
+        item for item in index.library()
+        if owners.get(item.get("file", ""), user["id"]) == user["id"]
+    ]
+    return {"total": len(photos), "photos": photos}
 
 
 @app.post("/api/search")
-def search(req: SearchRequest) -> dict:
+def search(req: SearchRequest, user: dict = Depends(_current_user)) -> dict:
+    """检索同样要认人：只返回自己的 + 无归属的，别人的一律不露面."""
     if index is None:
         raise HTTPException(503, "索引尚未就绪")
     query = req.query.strip()
     if not query:
         raise HTTPException(400, "请输入想找的画面")
-    return index.search(query, top_k=max(1, min(req.top_k, 50)))
+    data = index.search(query, top_k=max(1, min(req.top_k, 50)))
+    owners = db.get_all_owners()
+    results = [
+        item for item in data.get("results", [])
+        if owners.get(item.get("file", ""), user["id"]) == user["id"]
+    ]
+    data["results"] = results
+    data["total"] = len(results)
+    # 前端未使用这两个计数，且会泄露他人照片的命中数量，直接不返回
+    data.pop("pool_size", None)
+    data.pop("ocr_hits", None)
+    return data
 
 
 def _caption_from_ocr(text: str) -> str:
@@ -122,8 +222,9 @@ def _auto_caption(path: Path, ocr_text: str = "") -> str:
 
 
 @app.post("/api/photos")
-async def save_photo(file: UploadFile = File(...), caption: str = Form("")) -> dict:
-    """存入深海：保存照片 → 现场算向量 → 立刻可被检索."""
+async def save_photo(file: UploadFile = File(...), caption: str = Form(""),
+                     user: dict = Depends(_current_user)) -> dict:
+    """存入深海：保存照片 → 现场算向量 → 立刻可被检索 → 登记归属."""
     if index is None:
         raise HTTPException(503, "索引尚未就绪")
     ext = Path(file.filename or "").suffix.lower()
@@ -135,7 +236,9 @@ async def save_photo(file: UploadFile = File(...), caption: str = Form("")) -> d
         dest.write_bytes(await file.read())
         text = ocr_image(dest)
         caption_text = (caption or "").strip()[:80] or _auto_caption(dest, text)
-        return index.add_photo(dest, place="深海拾忆", caption=caption_text, ocr_text=text)
+        result = index.add_photo(dest, place="深海拾忆", caption=caption_text, ocr_text=text)
+        db.set_photo_owner(result.get("filename", name), user["id"], caption_text, text)
+        return result
     except Exception:
         try:
             dest.unlink(missing_ok=True)
@@ -145,8 +248,8 @@ async def save_photo(file: UploadFile = File(...), caption: str = Form("")) -> d
 
 
 @app.delete("/api/photos/{name}")
-async def delete_photo(name: str) -> dict:
-    """彻底删除一张照片：从索引摘掉，再从硬盘上删掉文件."""
+async def delete_photo(name: str, user: dict = Depends(_current_user)) -> dict:
+    """彻底删除一张照片：鉴权 → 删文件 → 删索引 → 删归属记录."""
     if index is None:
         raise HTTPException(503, "索引尚未就绪")
     safe = Path(name).name
@@ -155,11 +258,17 @@ async def delete_photo(name: str) -> dict:
     src = PHOTO_DIR / safe
     if not src.is_file():
         raise HTTPException(404, "这张照片不在相册里")
+    owner = db.get_owner(safe)
+    # 无归属的是历史老照片，允许任何登录用户删除
+    if owner is not None and int(owner["user_id"]) != int(user["id"]):
+        raise HTTPException(403, "这不是你的照片")
     try:
         src.unlink()
     except OSError as exc:
         raise HTTPException(500, f"这张照片没能删掉：{exc}")
     index.remove_photo(safe)
+    db.delete_photo_owner(safe)
+    print(f"[删除] 用户={user['username']} 文件={safe}", flush=True)
     return {"ok": True, "deleted": safe}
 
 

@@ -659,7 +659,9 @@ class PhotoIndex:
             _save_ocr_cache(ocr_cache)
         except Exception:
             pass  # 缓存更新失败不影响可用性：下次全量 build 会补上
-        return photo.to_dict()
+        data = photo.to_dict()
+        data["filename"] = photo.file  # 供 app.py 写入 photo_owners
+        return data
 
     def remove_photo(self, file: str) -> bool:
         """把一张照片移出检索索引，并同步清理磁盘缓存."""

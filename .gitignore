@@ -11,6 +11,9 @@ models/
 __pycache__/
 *.py[cod]
 
+# 账号数据库（本地账号与会话，不进仓库）
+data/
+
 # 编辑器 / 工具目录
 .trae/
 .vscode/
