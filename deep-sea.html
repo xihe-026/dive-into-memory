@@ -336,6 +336,251 @@
   }
   @keyframes lbIn { from { opacity: 0; } to { opacity: 1; } }
 
+  /* ============ 开场层：海面 → 标题 → 露出登录卡（纯 DOM + CSS，不引任何库） ============ */
+  /* z-index 95：高于登录卡（90），登录卡被盖在开场层下面，淡出时自然露出 */
+  #intro-sea {
+    position: fixed; inset: 0; z-index: 95;
+    overflow: hidden;
+    background: var(--bg-deep);
+    transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1), opacity 700ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  /* 点「开始下潜」后整体上移淡出，700ms；JS 在 750ms 后 display:none */
+  #intro-sea.done {
+    transform: translateY(-6vh);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* 0.9–1.8s：从纯色里透出海面的光带（只做氛围，很淡） */
+  .intro-glow {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse 70% 26% at 50% 50%, rgba(106, 155, 204, 0.16), rgba(106, 155, 204, 0) 70%),
+      linear-gradient(180deg, rgba(11, 19, 27, 0) 0%, rgba(11, 19, 27, 0.55) 46%, rgba(6, 12, 18, 0.9) 100%);
+    opacity: 0;
+    animation: introGlow 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
+  }
+  @keyframes introGlow { from { opacity: 0; } to { opacity: 1; } }
+
+  /* 海平面：一条被 blur 糊掉的水平亮线，从中间向两侧拉开（锐利的海平面像 PPT） */
+  .intro-horizon {
+    position: absolute; left: 50%; top: 50%;
+    width: min(92vw, 1180px); height: 3px;
+    transform: translate(-50%, -50%) scaleX(0);
+    background: linear-gradient(90deg,
+      rgba(106, 155, 204, 0) 0%,
+      rgba(106, 155, 204, 0.75) 22%,
+      rgba(234, 247, 247, 0.95) 50%,
+      rgba(106, 155, 204, 0.75) 78%,
+      rgba(106, 155, 204, 0) 100%);
+    filter: blur(10px);            /* 需求要求至少 8px */
+    opacity: 0;
+    animation: introHorizon 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
+  }
+  .intro-horizon::after {           /* 外圈再糊一层柔光 */
+    content: "";
+    position: absolute; left: 0; right: 0; top: -18px; bottom: -18px;
+    background: inherit;
+    filter: blur(18px);
+    opacity: 0.55;
+  }
+  @keyframes introHorizon {
+    from { transform: translate(-50%, -50%) scaleX(0); opacity: 0; }
+    to   { transform: translate(-50%, -50%) scaleX(1); opacity: 1; }
+  }
+
+  /* 1.8–3.0s：海平面下方透出的光柱，两层错位叠加，缓慢下移，opacity 0.12 */
+  .intro-shaft {
+    position: absolute; left: 50%; top: 50%;
+    width: 160vmax; height: 78vh;
+    transform: translate(-50%, 0);
+    opacity: 0;
+    filter: blur(8px);
+    -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.5) 45%, rgba(0, 0, 0, 0) 88%);
+    mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.5) 45%, rgba(0, 0, 0, 0) 88%);
+    animation: introShaft 1200ms cubic-bezier(0.22, 1, 0.36, 1) 1800ms both;
+  }
+  .intro-shaft.a {
+    background: conic-gradient(from 180deg at 50% 0%,
+      rgba(106, 155, 204, 0) 0deg, rgba(106, 155, 204, 0.9) 6deg, rgba(106, 155, 204, 0) 13deg,
+      rgba(106, 155, 204, 0.55) 19deg, rgba(106, 155, 204, 0) 27deg,
+      rgba(106, 155, 204, 0.8) 34deg, rgba(106, 155, 204, 0) 43deg);
+  }
+  .intro-shaft.b {
+    background: conic-gradient(from 180deg at 46% 0%,
+      rgba(234, 247, 247, 0) 0deg, rgba(234, 247, 247, 0.7) 5deg, rgba(234, 247, 247, 0) 11deg,
+      rgba(106, 155, 204, 0.7) 16deg, rgba(106, 155, 204, 0) 24deg,
+      rgba(106, 155, 204, 0.5) 31deg, rgba(106, 155, 204, 0) 40deg);
+    animation-delay: 1950ms;         /* 与 a 层错位 */
+  }
+  @keyframes introShaft {
+    from { opacity: 0; transform: translate(-50%, -4vh); }
+    to   { opacity: 0.12; transform: translate(-50%, 6vh); }
+  }
+
+  /* 0.0–0.9s：一颗气泡从底部升起（外层上升，内层左右摆动——直线上升是电梯） */
+  .intro-bubble {
+    position: absolute; left: 50%; bottom: 0;
+    width: 26px; height: 26px; margin-left: -13px;
+    opacity: 0;
+    animation:
+      introBubbleRise 900ms cubic-bezier(0.3, 0.55, 0.35, 1) both,
+      /* 破碎动画只用 forwards：若用 both，延迟期的 from 关键帧会覆盖上升动画，气泡就不动了 */
+      introBubblePop 140ms ease-out 900ms forwards;
+  }
+  .intro-bubble::before {
+    content: "";
+    position: absolute; inset: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle at 34% 30%,
+      rgba(255, 255, 255, 0.8) 0%,
+      rgba(170, 214, 236, 0.3) 38%,
+      rgba(106, 155, 204, 0.14) 64%,
+      rgba(106, 155, 204, 0) 100%);
+    box-shadow: inset 0 0 6px rgba(255, 255, 255, 0.32), 0 0 14px rgba(106, 155, 204, 0.22);
+    animation: introBubbleSway 900ms ease-in-out both;
+  }
+  @keyframes introBubbleRise {
+    0%   { transform: translateY(0); opacity: 0; }
+    12%  { opacity: 1; }
+    100% { transform: translateY(-46vh); opacity: 1; }
+  }
+  @keyframes introBubbleSway {
+    0%   { transform: translateX(0) scale(0.86); }
+    28%  { transform: translateX(-15px) scale(0.96); }
+    55%  { transform: translateX(13px) scale(1.02); }
+    78%  { transform: translateX(-8px) scale(1.06); }
+    100% { transform: translateX(0) scale(1.1); }
+  }
+  @keyframes introBubblePop {
+    from { transform: translateY(-46vh) scale(1.1); opacity: 1; }
+    to   { transform: translateY(-46vh) scale(1.5); opacity: 0; }
+  }
+
+  /* 0.9–1.8s：气泡在中线破碎，碎成一圈小气泡向下散开 */
+  .intro-burst {
+    position: absolute; left: 50%; top: 50%;
+    width: 0; height: 0;
+  }
+  .intro-burst i {
+    position: absolute; left: 0; top: 0;
+    width: var(--s, 8px); height: var(--s, 8px);
+    margin: calc(var(--s, 8px) * -0.5) 0 0 calc(var(--s, 8px) * -0.5);
+    border-radius: 50%;
+    background: radial-gradient(circle at 36% 32%,
+      rgba(255, 255, 255, 0.75), rgba(106, 155, 204, 0.18) 70%, rgba(106, 155, 204, 0));
+    opacity: 0;
+    animation: introBurst 900ms cubic-bezier(0.22, 1, 0.36, 1) 900ms both;
+  }
+  @keyframes introBurst {
+    0%   { transform: translate(0, 0) scale(0.4); opacity: 0; }
+    18%  { opacity: 0.85; }
+    100% { transform: translate(var(--dx, 0px), var(--dy, 40px)) scale(1); opacity: 0; }
+  }
+
+  /* 1.8–3.0s：标题从水平线下方浮上来，字距 0.3em 收到 0.06em（最出效果的一下） */
+  .intro-copy {
+    position: absolute; left: 50%; top: calc(50% + 7vh);
+    transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center;
+    gap: 18px;
+    text-align: center;
+  }
+  .intro-title {
+    margin: 0;
+    font-family: var(--font-heading);   /* 沿用 hero-title 的字体栈 */
+    font-weight: 300;
+    font-size: clamp(42px, 7vw, 78px);  /* 移动端不小于 42px */
+    line-height: 1.15;
+    white-space: nowrap;                /* 375px 下不折行 */
+    color: rgba(255, 255, 255, 0.9);
+    text-shadow:
+      0 0 22px rgba(106, 155, 204, 0.55),
+      0 0 64px rgba(106, 155, 204, 0.28),
+      0 0 2px rgba(255, 255, 255, 0.35);
+    opacity: 0;
+    animation: introTitle 1200ms cubic-bezier(0.22, 1, 0.36, 1) 1800ms both;
+  }
+  @keyframes introTitle {
+    from { opacity: 0; letter-spacing: 0.3em;  text-indent: 0.3em;  transform: translateY(8vh); }
+    to   { opacity: 1; letter-spacing: 0.06em; text-indent: 0.06em; transform: translateY(0); }
+  }
+
+  /* 3.0–3.6s：副标题淡入，字距正常 */
+  .intro-sub {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: clamp(14px, 1.7vw, 17px);
+    letter-spacing: normal;
+    white-space: nowrap;
+    color: rgba(250, 249, 245, 0.62);
+    text-shadow: 0 0 14px rgba(106, 155, 204, 0.3);
+    opacity: 0;
+    animation: introFade 600ms cubic-bezier(0.22, 1, 0.36, 1) 3000ms both;
+  }
+  @keyframes introFade {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* 3.6–4.2s：底部浮出「开始下潜」，玻璃拟态 */
+  #intro-start {
+    position: absolute; left: 50%; bottom: 12vh;
+    transform: translateX(-50%);
+    height: 44px; padding: 0 30px;
+    border-radius: 12px;
+    font-family: inherit;
+    font-size: 14px;
+    letter-spacing: 0.22em; text-indent: 0.22em;
+    color: var(--ink-text);
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(10px);
+    cursor: pointer;
+    opacity: 0;
+    box-shadow: 0 0 12px rgba(106, 155, 204, 0.12);
+    animation: introBtnIn 600ms cubic-bezier(0.22, 1, 0.36, 1) 3600ms both;
+    transition: box-shadow 400ms cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 400ms cubic-bezier(0.22, 1, 0.36, 1),
+                color 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  /* hover 时辉光增强：扩到 24px、#6a9bcc 22% 透明 */
+  #intro-start:hover, #intro-start:focus-visible {
+    border-color: rgba(106, 155, 204, 0.5);
+    box-shadow: 0 0 24px rgba(106, 155, 204, 0.22);
+    outline: none;
+  }
+  /* 入场动画自带 translateX(-50%)，避免 fill-mode 覆盖居中位移 */
+  @keyframes introBtnIn {
+    from { opacity: 0; transform: translate(-50%, 12px); }
+    to   { opacity: 1; transform: translate(-50%, 0); }
+  }
+
+  /* 右上角极小的「跳过」：12px、次级色，hover 才明显 */
+  #intro-skip {
+    position: absolute; top: 16px; right: 18px;
+    padding: 6px 8px;
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 2px;
+    color: var(--ink-faint);
+    background: none; border: none;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity 400ms cubic-bezier(0.22, 1, 0.36, 1), color 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #intro-skip:hover, #intro-skip:focus-visible {
+    color: var(--ink-text);
+    opacity: 1;
+    outline: none;
+  }
+
+  /* 系统偏好「减少动态效果」：开场层不显示，直接进登录卡（JS 同步不介入） */
+  @media (prefers-reduced-motion: reduce) {
+    #intro-sea { display: none !important; }
+  }
+
   /* ============ 潜航员认证：浮层，深海动画始终在下面运行 ============ */
   #login-overlay {
     position: fixed; inset: 0; z-index: 90;
@@ -1043,6 +1288,31 @@
   <p id="drop-hint"><span>💡 提示：可直接拖拽图片至此，或按 Ctrl+V 粘贴截图存入深海</span></p>
 </section>
 <div id="lightbox"><img alt=""></div>
+
+<!-- ============ 开场层：海面 → 潜忆标题 → 露出登录卡（DOM + CSS 实现，无第三方库） ============ -->
+<div id="intro-sea" role="dialog" aria-label="潜忆开场">
+  <div class="intro-glow" aria-hidden="true"></div>
+  <div class="intro-horizon" aria-hidden="true"></div>
+  <div class="intro-shaft a" aria-hidden="true"></div>
+  <div class="intro-shaft b" aria-hidden="true"></div>
+  <div class="intro-bubble" aria-hidden="true"></div>
+  <div class="intro-burst" aria-hidden="true">
+    <i style="--dx:-88px;--dy:34px;--s:7px"></i>
+    <i style="--dx:-62px;--dy:64px;--s:5px"></i>
+    <i style="--dx:-34px;--dy:22px;--s:9px"></i>
+    <i style="--dx:-14px;--dy:78px;--s:6px"></i>
+    <i style="--dx:12px;--dy:30px;--s:8px"></i>
+    <i style="--dx:34px;--dy:70px;--s:5px"></i>
+    <i style="--dx:60px;--dy:40px;--s:9px"></i>
+    <i style="--dx:88px;--dy:56px;--s:6px"></i>
+  </div>
+  <div class="intro-copy">
+    <h1 class="intro-title">潜忆</h1>
+    <p class="intro-sub">说一句话，把它捞上来</p>
+  </div>
+  <button id="intro-start" type="button">开始下潜</button>
+  <button id="intro-skip" type="button">跳过</button>
+</div>
 
 <section id="login-overlay" aria-label="潜航员认证">
   <form id="login-card" autocomplete="off">
@@ -3127,6 +3397,69 @@
   initMicrobes();
   window.addEventListener('resize', resize);
   requestAnimationFrame(frame);
+})();
+
+// ============ 开场层：海面 → 标题 → 露出登录卡（纯 DOM + CSS，不碰登录逻辑） ============
+(() => {
+  'use strict';
+
+  const intro = document.getElementById('intro-sea');
+  const startBtn = document.getElementById('intro-start');
+  const skipBtn = document.getElementById('intro-skip');
+  const loginOverlay = document.getElementById('login-overlay');
+  const loginAccount = document.getElementById('login-account');
+  if (!intro || !loginOverlay) return;
+
+  // 系统偏好「减少动态效果」：CSS 已把开场层 display:none，这里直接不介入，
+  // 也不锁登录卡，保留原有的自动聚焦行为
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  let finished = false;
+
+  // 开场期间登录卡被盖在下面：加 inert，禁止它获得焦点、禁止点按
+  function introSeaLockLogin() {
+    loginOverlay.setAttribute('inert', '');
+  }
+  function introSeaUnlockLogin() {
+    loginOverlay.removeAttribute('inert');
+  }
+
+  // 只有登录卡真正可见（未登录）时才把焦点还给输入框；
+  // 已登录状态下什么都不做，避免聚焦到一个被隐藏的输入框
+  function introSeaFocusLogin() {
+    if (document.body.classList.contains('entered')) return;
+    if (!loginAccount) return;
+    try { loginAccount.focus(); } catch (e) {}
+  }
+
+  // 收尾：淡出结束后，在同一个回调里隐藏开场层、移除 inert、恢复焦点
+  function introSeaFinish() {
+    if (finished) return;
+    finished = true;
+    intro.classList.add('done');
+    setTimeout(() => {
+      intro.style.display = 'none';
+      introSeaUnlockLogin();
+      introSeaFocusLogin();
+    }, 750);
+  }
+
+  // 跳过：直接进登录卡，不做动画
+  function introSeaSkip() {
+    if (finished) return;
+    finished = true;
+    intro.style.display = 'none';
+    introSeaUnlockLogin();
+    introSeaFocusLogin();
+  }
+
+  function introSeaInit() {
+    introSeaLockLogin();
+    if (startBtn) startBtn.addEventListener('click', introSeaFinish);
+    if (skipBtn) skipBtn.addEventListener('click', introSeaSkip);
+  }
+
+  introSeaInit();
 })();
 </script>
 </body>
