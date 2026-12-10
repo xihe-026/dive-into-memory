@@ -2204,9 +2204,12 @@
   const ACCOUNT_KEY = 'dive_account';   // 账号（用户名），只用于预填登录框
   const PROFILE_KEY = 'dive_profile';   // 上次所在的档案（分类），与账号无关
   const PHOTO_OWNERS_KEY = 'dive_photo_owners';
-  const PROFILE_INDEX_KEY = 'photos_index'; // 显式档案名清单，空档案也能显示
+  const PROFILE_INDEX_KEY = 'photos_index'; // 档案名清单（现在是服务端列表的本地缓存）
   let currentAccount = null;            // 当前档案（分类）
   let currentUser = null;               // 当前登录的账号名
+  let serverProfiles = null;            // 登录后从 /api/profiles 拉到的档案清单，null = 还没拉到
+  let lastLibrary = null;               // 最近一次 /api/library 的照片，供档案张数统计
+  const DEFAULT_PROFILE = '生活';
 
   function readCurrentProfile() {
     try { return localStorage.getItem(PROFILE_KEY) || ''; } catch (e) { return ''; }
@@ -2243,12 +2246,15 @@
   }
   function photoOwners() { return readStore(PHOTO_OWNERS_KEY, {}); }
 
-  // 只露出「公共老照片」和「当前账号存入的照片」
+  // 只露出「当前档案里的」照片。
+  // 新版以服务端返回的 p.profile 为准（换设备也一致）；老接口没这个字段时退回本地归属记录。
   function filterPhotos(list) {
     const owners = photoOwners();
     return (list || []).filter((p) => {
+      const pf = (typeof p.profile === 'string' && p.profile) ? p.profile : '';
+      if (pf) return !currentAccount || pf === currentAccount;
       const owner = owners[p.url];
-      return !owner || owner === currentAccount;
+      return !owner || !currentAccount || owner === currentAccount;
     });
   }
 
@@ -2313,8 +2319,37 @@
         const key = `photos_${currentAccount}`;
         const local = readStore(key, []);
         const seen = new Set(local.map((p) => p.file || p.url));
-        const add = lib.photos.filter((p) => !seen.has(p.file || p.url));
+        // 只缓存本档案的，别把别的档案的照片也塞进来
+        const add = lib.photos
+          .filter((p) => (p.profile || DEFAULT_PROFILE) === currentAccount)
+          .filter((p) => !seen.has(p.file || p.url));
         if (add.length) writeStore(key, local.concat(add).slice(0, 300));
+      })
+      .catch(() => {});
+  }
+
+  // 老版本把「这张照片在哪个档案」只记在浏览器里，新版搬到服务器。
+  // 首次登录新版时把这份记录推一次，免得以前分好的档案全归到「生活」。
+  // 只推一次；只对属于自己的照片生效，别人的和无主老照片一律不动。
+  function syncLocalOwnersOnce() {
+    try { if (localStorage.getItem('dive_owners_synced')) return Promise.resolve(); } catch (e) {}
+    const owners = photoOwners();
+    const items = [];
+    for (const url in owners) {
+      const file = String(url).split('?')[0].split('/').pop();
+      if (file && owners[url]) items.push({ file, profile: owners[url] });
+    }
+    if (!items.length) {
+      try { localStorage.setItem('dive_owners_synced', '1'); } catch (e) {}
+      return Promise.resolve();
+    }
+    return fetch('/api/profiles/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items })
+    })
+      .then((r) => {
+        if (r.ok) { try { localStorage.setItem('dive_owners_synced', '1'); } catch (e) {} }
       })
       .catch(() => {});
   }
@@ -2323,18 +2358,22 @@
   async function enterSea(account, preferred) {
     document.documentElement.classList.remove('auth-probing');   // 已确定能进，放行登录卡的遮罩
     currentUser = account || currentUser;   // 先记住账号，下面 account 会被档案名覆盖
-    // 首次进入：档案清单为空时静默建「生活」并切过去，不弹任何提示
-    const index = readProfileIndex();
+    // 老版本只把「照片属于哪个档案」记在浏览器里：先推上去，再拉清单
+    await syncLocalOwnersOnce();
+    // 档案清单在服务器上：先拉一次，再决定落到哪个档案
+    await loadProfiles();
+    if (!currentUser) return;   // 中途 401 已经被踢回登录卡，别再往下把人拽出来
+    const index = listProfiles();
     if (!index.length) {
-      writeProfileIndex(['生活']);
-      account = '生活';
+      writeProfileIndex([DEFAULT_PROFILE]);
+      account = DEFAULT_PROFILE;
     } else {
       // 档案只是分类，账号名绝不能自动变成档案：
       // 优先回上次所在档案；它不在了就回「生活」；没有「生活」就取第一个。
       // 任何情况下都不在这里新增档案，只有用户点「新建档案」才会增加。
       const wanted =
         (preferred && index.indexOf(preferred) !== -1) ? preferred
-        : (index.indexOf('生活') !== -1 ? '生活' : index[0]);
+        : (index.indexOf(DEFAULT_PROFILE) !== -1 ? DEFAULT_PROFILE : index[0]);
       account = wanted;
     }
     currentAccount = account;
@@ -2369,6 +2408,9 @@
       currentAccount = null;
       recentCache = null;
       authExpiring = false;
+      // 档案清单和相册都跟着账号走，退出就清掉，别让下一个登录的人看到
+      serverProfiles = null;
+      lastLibrary = null;
       // 账号名留着预填登录框（不是敏感信息）；档案名也留着，下次登录回到同一档案
       loginAccount.value = currentUser || '';
       currentUser = null;
@@ -2526,7 +2568,13 @@
   }
 
   function listProfiles() {
-    // 显式清单 ∪ 老的 photos_ 键反推（兼容历史数据），去重去空后按中文排序
+    // 登录后一切以服务端为准：档案跟着账号走，换台设备登录也是同一份
+    if (serverProfiles) {
+      const only = [...new Set(serverProfiles.filter((n) => typeof n === 'string' && n.trim()))];
+      if (!only.length) only.push(DEFAULT_PROFILE);
+      return only.sort((a, b) => a.localeCompare(b, 'zh'));
+    }
+    // 还没拉到（未登录 / 网络断）：退回本地缓存，至少面板不是空的
     const names = new Set(readProfileIndex());
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -2537,7 +2585,26 @@
     } catch (e) {}
     if (currentAccount) names.add(currentAccount);
     names.delete('');
-    return [...names].sort((a, b) => a.localeCompare(b, 'zh'));
+    const list = [...names];
+    if (!list.length) list.push(DEFAULT_PROFILE);
+    return list.sort((a, b) => a.localeCompare(b, 'zh'));
+  }
+
+  // 从现在起档案名存在服务器，登录/切档案前先拉一次
+  function loadProfiles() {
+    return fetch('/api/profiles')
+      .then((r) => {
+        if (r.status === 401) { handleAuthExpired('登录状态已失效，重新报上代号'); return null; }
+        if (!r.ok) throw new Error('bad');
+        return r.json();
+      })
+      .then((data) => {
+        if (!data || !Array.isArray(data.profiles)) return null;
+        serverProfiles = data.profiles.slice();
+        writeProfileIndex(serverProfiles);   // 留一份本地缓存，离线时面板还能显示
+        return serverProfiles;
+      })
+      .catch(() => null);
   }
 
   function openProfile() {
@@ -2545,10 +2612,27 @@
     renderProfiles();
     profileBackdrop.classList.add('open');
     profilePanel.classList.add('open');
+    // 档案里的张数以服务器为准：开面板就顺手拉一次，拉到了再重画一遍
+    fetch('/api/library')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((lib) => {
+        if (!lib || !Array.isArray(lib.photos)) return;
+        lastLibrary = lib.photos;
+        if (profilePanel.classList.contains('open')) renderProfiles();
+      })
+      .catch(() => {});
   }
   function closeProfile() {
     profileBackdrop.classList.remove('open');
     profilePanel.classList.remove('open');
+  }
+
+  // 档案里有多少张：以服务端库为准，拿不到才退回本地估算
+  function profileCount(name) {
+    if (Array.isArray(lastLibrary)) {
+      return lastLibrary.filter((p) => ((p.profile || DEFAULT_PROFILE) === name)).length;
+    }
+    return readStore(PROFILE_PREFIX + name, []).length;
   }
 
   function renderProfiles() {
@@ -2577,7 +2661,7 @@
       main.addEventListener('click', () => switchProfile(name));
 
       // 第二列：张数
-      const total = readStore(PROFILE_PREFIX + name, []).length;
+      const total = profileCount(name);
       const count = document.createElement('span');
       count.className = 'pf-count';
       count.textContent = total + ' 张' + (name === currentAccount ? ' · 当前' : '');
@@ -2634,11 +2718,31 @@
     input.select();
   }
 
-  function renameProfile(oldName, newName) {
+  // 改名：先改服务器，成功后再收拾本地缓存，失败就什么都不动
+  async function renameProfile(oldName, newName) {
     if (newName === oldName) { renderProfiles(); return; }
     if (listProfiles().includes(newName)) { toast('这个档案名已经有人用了'); renderProfiles(); return; }
-    // 同步显式清单：替换旧名，避免列表出现重复项
-    writeProfileIndex(readProfileIndex().map((n) => (n === oldName ? newName : n)));
+    try {
+      const r = await fetch('/api/profiles/' + encodeURIComponent(oldName), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: oldName, new_name: newName })
+      });
+      if (r.status === 401) { handleAuthExpired('登录状态已失效，重新报上代号'); return; }
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        toast(d.detail || '这个档案改不了');
+        renderProfiles();
+        return;
+      }
+      const data = await r.json();
+      serverProfiles = Array.isArray(data.profiles) ? data.profiles : listProfiles();
+      writeProfileIndex(serverProfiles);
+    } catch (e) {
+      toast('网络没通，档案名没改成');
+      renderProfiles();
+      return;
+    }
     writeStore(PROFILE_PREFIX + newName, readStore(PROFILE_PREFIX + oldName, []));
     try { localStorage.removeItem(PROFILE_PREFIX + oldName); } catch (e) {}
     const owners = photoOwners();
@@ -2647,25 +2751,54 @@
       if (owners[url] === oldName) { owners[url] = newName; touched = true; }
     }
     if (touched) writeStore(PHOTO_OWNERS_KEY, owners);
+    if (Array.isArray(lastLibrary)) {
+      lastLibrary.forEach((p) => { if (p.profile === oldName) p.profile = newName; });
+    }
     if (currentAccount === oldName) {
       currentAccount = newName;
       writeCurrentProfile(newName);   // 只记档案，绝不碰登录框里的账号
     }
     toast('档案已改名为 ' + newName);
     renderProfiles();
+    if (cabinEl.classList.contains('open')) loadCabin();
   }
 
-  function removeProfile(name) {
-    const total = readStore(PROFILE_PREFIX + name, []).length;
-    const ok = window.confirm('删除档案「' + name + '」？\n该档案下的 ' + total + ' 条记录会一并清除，photos 目录里的图片文件不会被删除。\n（照片文件仍留在 photos 目录，不会丢）');
+  async function removeProfile(name) {
+    if (name === DEFAULT_PROFILE) { toast('「生活」是兜底档案，删不了'); return; }
+    const total = profileCount(name);
+    const ok = window.confirm('删除档案「' + name + '」？\n里面的 ' + total + ' 张照片不会丢，会回到「生活」档案。');
     if (!ok) return;
+    let moved = 0;
+    try {
+      const r = await fetch('/api/profiles/' + encodeURIComponent(name), { method: 'DELETE' });
+      if (r.status === 401) { handleAuthExpired('登录状态已失效，重新报上代号'); return; }
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        toast(d.detail || '这个档案删不了');
+        return;
+      }
+      const data = await r.json();
+      serverProfiles = Array.isArray(data.profiles) ? data.profiles : listProfiles();
+      writeProfileIndex(serverProfiles);
+      moved = data.moved || 0;
+    } catch (e) {
+      toast('网络没通，档案没删成');
+      return;
+    }
     try { localStorage.removeItem(PROFILE_PREFIX + name); } catch (e) {}
-    writeProfileIndex(readProfileIndex().filter((n) => n !== name));
-    const wasCurrent = currentAccount === name;
-    if (wasCurrent) leaveSea();   // 退出去由 leaveSea 统一收拾，别再手动清登录框
+    if (currentAccount === name) {
+      // 删的是当前档案：退到「生活」，不把人踢下线
+      currentAccount = DEFAULT_PROFILE;
+      writeCurrentProfile(DEFAULT_PROFILE);
+      clearMemories();
+      recentCache = null;
+      loadRecent();
+      setSelecting(false);
+    }
     closeProfile();
-    toast('档案已删除');
-    if (!wasCurrent) renderProfiles();
+    toast(moved ? '档案已删除，' + moved + ' 张照片回到「生活」' : '档案已删除');
+    renderProfiles();
+    if (cabinEl.classList.contains('open')) loadCabin();
   }
 
   function switchProfile(name) {
@@ -2682,11 +2815,29 @@
     toast('已切换到档案 ' + name);
   }
 
-  function createProfile() {
+  async function createProfile() {
     const name = profileNewInput.value.trim();
     if (!name) { toast('先给新档案起个名字'); return; }
     if (listProfiles().includes(name)) { toast('这个档案名已经有人用了'); return; }
-    writeProfileIndex(readProfileIndex().concat(name));
+    try {
+      const r = await fetch('/api/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name })
+      });
+      if (r.status === 401) { handleAuthExpired('登录状态已失效，重新报上代号'); return; }
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        toast(d.detail || '档案没建成，再试一次');
+        return;
+      }
+      const data = await r.json();
+      serverProfiles = Array.isArray(data.profiles) ? data.profiles : listProfiles();
+      writeProfileIndex(serverProfiles);
+    } catch (e) {
+      toast('网络没通，档案没建成');
+      return;
+    }
     profileNewInput.value = '';
     setNewProfileOpen(false);
     switchProfile(name);
@@ -3042,6 +3193,7 @@
     const fd = new FormData();
     fd.append('file', blob, name);
     if (caption) fd.append('caption', caption);
+    if (currentAccount) fd.append('profile', currentAccount);   // 照片跟着当前档案走
     return fetch('/api/photos', { method: 'POST', body: fd })
       .then((r) => {
         if (r.status === 401) { const e = new Error('unauth'); e.auth = true; throw e; }
@@ -3113,6 +3265,7 @@
         return r.json();
       })
       .then((lib) => {
+        lastLibrary = Array.isArray(lib.photos) ? lib.photos : null;
         cabinGrid.innerHTML = '';
         const photos = filterPhotos(lib.photos);
         for (const p of photos) {

@@ -84,6 +84,8 @@ def register(req: AuthRequest, request: Request, response: Response) -> dict:
     except sqlite3.IntegrityError:
         # 并发注册同名时兜底
         raise HTTPException(409, "这个代号已经有人下潜过了")
+    # 新账号自带一个「生活」档案，跨设备登录时列表不会是空的
+    db.ensure_profile(user_id, db.DEFAULT_PROFILE)
     token = db.create_session(user_id)
     _set_login_cookie(response, request, token)
     return {"username": username, "token": token}
@@ -128,16 +130,28 @@ def classic() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+def _visible_photos(items: list, owners: dict, user_id: int) -> list:
+    """按归属过滤：只留自己的 + 无归属的历史照片，并给每条带上 profile."""
+    out = []
+    for item in items:
+        rec = owners.get(item.get("file", ""))
+        if rec is None:
+            # 没登记的属于历史老照片：谁都能看，归「生活」
+            item["profile"] = db.DEFAULT_PROFILE
+            out.append(item)
+        elif rec["user_id"] == user_id:
+            item["profile"] = rec["profile"]
+            out.append(item)
+    return out
+
+
 @app.get("/api/library")
 def library(user: dict = Depends(_current_user)) -> dict:
-    """只返回「当前用户自己的」+「无归属历史照片」；别人的不返回."""
+    """只返回「当前用户自己的」+「无归属的历史照片」；别人的不返回，每条带 profile."""
     if index is None:
         raise HTTPException(503, "索引尚未就绪")
     owners = db.get_all_owners()
-    photos = [
-        item for item in index.library()
-        if owners.get(item.get("file", ""), user["id"]) == user["id"]
-    ]
+    photos = _visible_photos(index.library(), owners, int(user["id"]))
     return {"total": len(photos), "photos": photos}
 
 
@@ -151,16 +165,78 @@ def search(req: SearchRequest, user: dict = Depends(_current_user)) -> dict:
         raise HTTPException(400, "请输入想找的画面")
     data = index.search(query, top_k=max(1, min(req.top_k, 50)))
     owners = db.get_all_owners()
-    results = [
-        item for item in data.get("results", [])
-        if owners.get(item.get("file", ""), user["id"]) == user["id"]
-    ]
+    results = _visible_photos(data.get("results", []), owners, int(user["id"]))
     data["results"] = results
     data["total"] = len(results)
     # 前端未使用这两个计数，且会泄露他人照片的命中数量，直接不返回
     data.pop("pool_size", None)
     data.pop("ocr_hits", None)
     return data
+
+
+# —— 档案（分类）：跟着账号走，换设备登录也在 ——
+
+class ProfileRequest(BaseModel):
+    name: str = ""        # 新建时必填；改名时路径里已经带了旧名，可以只传 new_name
+    new_name: str = ""
+
+
+@app.get("/api/profiles")
+def profiles(user: dict = Depends(_current_user)) -> dict:
+    """取当前用户全部档案名."""
+    return {"profiles": db.list_profiles(int(user["id"]))}
+
+
+@app.post("/api/profiles")
+def create_profile(req: ProfileRequest, user: dict = Depends(_current_user)) -> dict:
+    """新建档案（重名不报错，直接返回现有列表）."""
+    name = (req.name or "").strip()
+    if not name or len(name) > 24:
+        raise HTTPException(400, "档案名要 1–24 个字")
+    db.ensure_profile(int(user["id"]), name)
+    return {"profiles": db.list_profiles(int(user["id"]))}
+
+
+@app.patch("/api/profiles/{name}")
+def rename_profile(name: str, req: ProfileRequest, user: dict = Depends(_current_user)) -> dict:
+    """档案改名；照片会跟着走."""
+    new_name = (req.new_name or "").strip()
+    if not new_name or len(new_name) > 24:
+        raise HTTPException(400, "档案名要 1–24 个字")
+    if not db.rename_profile(int(user["id"]), name, new_name):
+        raise HTTPException(400, "改不了：「生活」不能改名，或新名字已经存在")
+    return {"profiles": db.list_profiles(int(user["id"]))}
+
+
+@app.delete("/api/profiles/{name}")
+def remove_profile(name: str, user: dict = Depends(_current_user)) -> dict:
+    """删档案：照片不删，退回「生活」."""
+    if name == db.DEFAULT_PROFILE:
+        raise HTTPException(400, "「生活」是兜底档案，不能删")
+    moved = db.delete_profile(int(user["id"]), name)
+    return {"profiles": db.list_profiles(int(user["id"])), "moved": moved}
+
+
+class ProfileSyncItem(BaseModel):
+    file: str
+    profile: str
+
+
+class ProfileSyncRequest(BaseModel):
+    items: list[ProfileSyncItem] = []
+
+
+@app.post("/api/profiles/sync")
+def sync_profiles(req: ProfileSyncRequest, user: dict = Depends(_current_user)) -> dict:
+    """老设备把本地分类推上服务器：只动属于自己的照片，逐条记."""
+    moved = 0
+    for item in req.items[:500]:
+        name = (item.profile or "").strip()
+        if not name:
+            continue
+        if db.set_photo_profile(int(user["id"]), item.file, name):
+            moved += 1
+    return {"moved": moved, "profiles": db.list_profiles(int(user["id"]))}
 
 
 def _caption_from_ocr(text: str) -> str:
@@ -223,10 +299,11 @@ def _auto_caption(path: Path, ocr_text: str = "") -> str:
 
 @app.post("/api/photos")
 async def save_photo(file: UploadFile = File(...), caption: str = Form(""),
-                     user: dict = Depends(_current_user)) -> dict:
-    """存入深海：保存照片 → 现场算向量 → 立刻可被检索 → 登记归属."""
+                     profile: str = Form(""), user: dict = Depends(_current_user)) -> dict:
+    """存入深海：保存照片 → 现场算向量 → 立刻可被检索 → 登记归属与档案."""
     if index is None:
         raise HTTPException(503, "索引尚未就绪")
+    profile_name = (profile or "").strip()[:24] or db.DEFAULT_PROFILE
     ext = Path(file.filename or "").suffix.lower()
     if ext not in PHOTO_EXTS:
         ext = ".jpg"
@@ -237,7 +314,9 @@ async def save_photo(file: UploadFile = File(...), caption: str = Form(""),
         text = ocr_image(dest)
         caption_text = (caption or "").strip()[:80] or _auto_caption(dest, text)
         result = index.add_photo(dest, place="深海拾忆", caption=caption_text, ocr_text=text)
-        db.set_photo_owner(result.get("filename", name), user["id"], caption_text, text)
+        db.set_photo_owner(result.get("filename", name), user["id"], caption_text, text, profile_name)
+        db.ensure_profile(int(user["id"]), profile_name)
+        result["profile"] = profile_name
         return result
     except Exception:
         try:

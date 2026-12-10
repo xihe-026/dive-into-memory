@@ -1,6 +1,6 @@
 """潜忆 Dive into Memory — 账号数据层（sqlite3，仅标准库）.
 
-三张表：users / sessions / photo_owners。
+四张表：users / sessions / photo_owners / profiles。
 所有 SQL 一律使用 ? 参数化占位，不做字符串拼接。
 """
 
@@ -20,6 +20,9 @@ DB_PATH = DATA_DIR / "qianyi.db"
 
 # 登录态有效期（天）
 SESSION_DAYS = 30
+
+# 默认档案名：老照片、没传档案的上传，统一落这里
+DEFAULT_PROFILE = "生活"
 
 # 代号：2–24 位中英文、数字、下划线
 USERNAME_RE = re.compile(r"^[\u4e00-\u9fa5A-Za-z0-9_]{2,24}$")
@@ -81,8 +84,40 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(user_id) REFERENCES users(id)
             );
+
+            CREATE TABLE IF NOT EXISTS profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(user_id, name),
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            );
             """
         )
+        _migrate_profiles(conn)
+
+
+def _migrate_profiles(conn) -> None:
+    """老库升级：photo_owners 补 profile 列，老照片归「生活」，每个用户补一个「生活」档案.
+
+    幂等：列已存在就只做「补档案」这一步，不会重复迁移老数据。
+    """
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(photo_owners)")}
+    if "profile" not in cols:
+        conn.execute(
+            "ALTER TABLE photo_owners ADD COLUMN profile TEXT NOT NULL DEFAULT ''"
+        )
+        # 升级前没有档案概念：这些照片一律归「生活」，等于过去的行为
+        conn.execute(
+            "UPDATE photo_owners SET profile = ? WHERE profile IS NULL OR profile = ''",
+            (DEFAULT_PROFILE,),
+        )
+    # 每个已有用户至少有一个「生活」：否则跨设备拉到的档案列表是空的
+    conn.execute(
+        "INSERT OR IGNORE INTO profiles (user_id, name, created_at) SELECT id, ?, ? FROM users",
+        (DEFAULT_PROFILE, _now()),
+    )
 
 
 def valid_username(username: str) -> bool:
@@ -171,16 +206,17 @@ def delete_session(token: str) -> None:
         conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
 
 
-def set_photo_owner(filename: str, user_id: int, caption: str = "", ocr_text: str = "") -> None:
-    """登记照片归属；同一文件重复登记时覆盖."""
+def set_photo_owner(filename: str, user_id: int, caption: str = "", ocr_text: str = "",
+                    profile: str = DEFAULT_PROFILE) -> None:
+    """登记照片归属；同一文件重复登记时覆盖（profile 也一起覆盖）."""
     with _db() as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO photo_owners
-                (filename, user_id, caption, ocr_text, created_at)
-            VALUES (?, ?, ?, ?, ?)
+                (filename, user_id, caption, ocr_text, profile, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (filename, user_id, caption, ocr_text, _now()),
+            (filename, user_id, caption, ocr_text, profile or DEFAULT_PROFILE, _now()),
         )
 
 
@@ -188,18 +224,109 @@ def get_owner(filename: str):
     """取单张照片的归属行；无记录返回 None（即历史老照片）."""
     with _db() as conn:
         return conn.execute(
-            "SELECT filename, user_id, caption, ocr_text, created_at FROM photo_owners WHERE filename = ?",
+            "SELECT filename, user_id, caption, ocr_text, profile, created_at "
+            "FROM photo_owners WHERE filename = ?",
             (filename,),
         ).fetchone()
 
 
-def get_all_owners() -> dict[str, int]:
-    """一次性取全部归属，返回 {filename: user_id}."""
+def get_all_owners() -> dict[str, dict]:
+    """一次性取全部归属，返回 {filename: {"user_id": int, "profile": str}}."""
     with _db() as conn:
-        rows = conn.execute("SELECT filename, user_id FROM photo_owners").fetchall()
-    return {row["filename"]: int(row["user_id"]) for row in rows}
+        rows = conn.execute("SELECT filename, user_id, profile FROM photo_owners").fetchall()
+    return {
+        row["filename"]: {
+            "user_id": int(row["user_id"]),
+            "profile": row["profile"] or DEFAULT_PROFILE,
+        }
+        for row in rows
+    }
 
 
 def delete_photo_owner(filename: str) -> None:
     with _db() as conn:
         conn.execute("DELETE FROM photo_owners WHERE filename = ?", (filename,))
+
+
+# —— 档案（分类）：跟着账号走，换设备也能拉回来 ——
+
+def list_profiles(user_id: int) -> list[str]:
+    """取某用户的档案名，按创建时间排序."""
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT name FROM profiles WHERE user_id = ? ORDER BY id ASC", (user_id,)
+        ).fetchall()
+    return [row["name"] for row in rows]
+
+
+def ensure_profile(user_id: int, name: str) -> None:
+    """档案不存在就建一个（重名静默忽略）."""
+    name = (name or "").strip()
+    if not name:
+        return
+    with _db() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO profiles (user_id, name, created_at) VALUES (?, ?, ?)",
+            (user_id, name, _now()),
+        )
+
+
+def delete_profile(user_id: int, name: str) -> int:
+    """删档案；该档案下的照片不删，退回「生活」。返回退回的照片数."""
+    name = (name or "").strip()
+    if not name or name == DEFAULT_PROFILE:
+        return 0   # 「生活」是兜底档案，不允许删
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE photo_owners SET profile = ? WHERE user_id = ? AND profile = ?",
+            (DEFAULT_PROFILE, user_id, name),
+        )
+        moved = cur.rowcount or 0
+        conn.execute("DELETE FROM profiles WHERE user_id = ? AND name = ?", (user_id, name))
+        conn.execute(
+            "INSERT OR IGNORE INTO profiles (user_id, name, created_at) VALUES (?, ?, ?)",
+            (user_id, DEFAULT_PROFILE, _now()),
+        )
+    return moved
+
+
+def rename_profile(user_id: int, old: str, new: str) -> bool:
+    """档案改名；新旧同名、新名已存在、改的是「生活」，都返回 False."""
+    old = (old or "").strip()
+    new = (new or "").strip()
+    if not old or not new or old == new or old == DEFAULT_PROFILE:
+        return False
+    with _db() as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM profiles WHERE user_id = ? AND name = ?", (user_id, new)
+        ).fetchone()
+        if exists:
+            return False
+        conn.execute(
+            "UPDATE profiles SET name = ? WHERE user_id = ? AND name = ?", (new, user_id, old)
+        )
+        conn.execute(
+            "UPDATE photo_owners SET profile = ? WHERE user_id = ? AND profile = ?",
+            (new, user_id, old),
+        )
+    return True
+
+
+def set_photo_profile(user_id: int, filename: str, profile: str) -> bool:
+    """把某张已有照片挪到指定档案；照片不属于该用户时返回 False.
+
+    专供「老设备把本地分类推上服务器」用，绝不改别人和自己的归属关系。
+    """
+    profile = (profile or "").strip() or DEFAULT_PROFILE
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE photo_owners SET profile = ? WHERE filename = ? AND user_id = ?",
+            (profile, filename, user_id),
+        )
+        if not cur.rowcount:
+            return False
+        conn.execute(
+            "INSERT OR IGNORE INTO profiles (user_id, name, created_at) VALUES (?, ?, ?)",
+            (user_id, profile, _now()),
+        )
+    return True
