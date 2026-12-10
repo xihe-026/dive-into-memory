@@ -2185,10 +2185,19 @@
   const fmtDate = (iso) => (iso || '').replaceAll('-', '.');
 
   // ===== 潜航员认证：真账号（后端 Cookie + sqlite），照片按账号隔离 =====
-  const ACCOUNT_KEY = 'dive_account';
+  const ACCOUNT_KEY = 'dive_account';   // 账号（用户名），只用于预填登录框
+  const PROFILE_KEY = 'dive_profile';   // 上次所在的档案（分类），与账号无关
   const PHOTO_OWNERS_KEY = 'dive_photo_owners';
   const PROFILE_INDEX_KEY = 'photos_index'; // 显式档案名清单，空档案也能显示
-  let currentAccount = null;
+  let currentAccount = null;            // 当前档案（分类）
+  let currentUser = null;               // 当前登录的账号名
+
+  function readCurrentProfile() {
+    try { return localStorage.getItem(PROFILE_KEY) || ''; } catch (e) { return ''; }
+  }
+  function writeCurrentProfile(name) {
+    try { localStorage.setItem(PROFILE_KEY, name); } catch (e) {}
+  }
 
   const loginCard = document.getElementById('login-card');
   const loginAccount = document.getElementById('login-account');
@@ -2296,6 +2305,7 @@
 
   // preferred：刷新恢复时带上上次选中的档案名，避免刷新后被换成登录代号
   async function enterSea(account, preferred) {
+    currentUser = account || currentUser;   // 先记住账号，下面 account 会被档案名覆盖
     // 首次进入：档案清单为空时静默建「生活」并切过去，不弹任何提示
     const index = readProfileIndex();
     if (!index.length) {
@@ -2312,7 +2322,9 @@
     }
     currentAccount = account;
     authExpiring = false;
-    try { localStorage.setItem(ACCOUNT_KEY, account); } catch (e) {}
+    // 两把钥匙分开存：ACCOUNT_KEY 只放账号名，档案名放 PROFILE_KEY
+    try { if (currentUser) localStorage.setItem(ACCOUNT_KEY, currentUser); } catch (e) {}
+    writeCurrentProfile(account);
     loginError.textContent = '';
     document.body.classList.remove('locked');
     document.body.classList.add('entered');
@@ -2340,7 +2352,9 @@
       currentAccount = null;
       recentCache = null;
       authExpiring = false;
-      try { localStorage.removeItem(ACCOUNT_KEY); } catch (e) {}
+      // 账号名留着预填登录框（不是敏感信息）；档案名也留着，下次登录回到同一档案
+      loginAccount.value = currentUser || '';
+      currentUser = null;
       document.body.classList.remove('entered');
       document.body.classList.add('locked');
       loginError.textContent = '';
@@ -2360,24 +2374,21 @@
     });
   }
 
-  // 刷新后先验一次 Cookie：localStorage 不会过期，Cookie 会
+  // 刷新后先验一次 Cookie：localStorage 不会过期，Cookie 会。
+  // 关键：不再用 localStorage 决定「要不要验」，一律问后端。Cookie 有效就直接进，
+  // 这样即使本地没留下账号名，也不会被踢回登录卡。
   async function restoreAccount() {
-    let saved = null;
-    try { saved = localStorage.getItem(ACCOUNT_KEY); } catch (e) {}
-    if (!saved) {
-      setTimeout(() => loginAccount.focus(), 260);
-      return;
-    }
-    loginAccount.value = saved;
+    let savedUser = '';
+    try { savedUser = localStorage.getItem(ACCOUNT_KEY) || ''; } catch (e) {}
+    if (savedUser) loginAccount.value = savedUser;   // 只预填账号名，档案名绝不进这个框
     try {
       const r = await fetch('/api/auth/me');
       if (!r.ok) throw new Error('unauth');
       const me = await r.json();
-      await enterSea(me.username || saved, saved);
+      await enterSea(me.username || savedUser, readCurrentProfile());
     } catch (e) {
-      // Cookie 失效或网络不通：保守回登录卡，绝不凭 localStorage 放行
-      try { localStorage.removeItem(ACCOUNT_KEY); } catch (e2) {}
-      currentAccount = null;
+      // Cookie 失效或网络不通：回登录卡，绝不凭 localStorage 放行
+      currentUser = null;
       document.body.classList.remove('entered');
       document.body.classList.add('locked');
       setTimeout(() => loginAccount.focus(), 260);
@@ -2602,8 +2613,7 @@
     if (touched) writeStore(PHOTO_OWNERS_KEY, owners);
     if (currentAccount === oldName) {
       currentAccount = newName;
-      loginAccount.value = newName;
-      try { localStorage.setItem(ACCOUNT_KEY, newName); } catch (e) {}
+      writeCurrentProfile(newName);   // 只记档案，绝不碰登录框里的账号
     }
     toast('档案已改名为 ' + newName);
     renderProfiles();
@@ -2616,7 +2626,7 @@
     try { localStorage.removeItem(PROFILE_PREFIX + name); } catch (e) {}
     writeProfileIndex(readProfileIndex().filter((n) => n !== name));
     const wasCurrent = currentAccount === name;
-    if (wasCurrent) { leaveSea(); loginAccount.value = ''; }
+    if (wasCurrent) leaveSea();   // 退出去由 leaveSea 统一收拾，别再手动清登录框
     closeProfile();
     toast('档案已删除');
     if (!wasCurrent) renderProfiles();
@@ -2625,8 +2635,7 @@
   function switchProfile(name) {
     if (!name || name === currentAccount) { closeProfile(); return; }
     currentAccount = name;
-    loginAccount.value = name;
-    try { localStorage.setItem(ACCOUNT_KEY, name); } catch (e) {}
+    writeCurrentProfile(name);   // 只记档案，绝不碰登录框里的账号
     clearMemories();
     recentCache = null;
     closeProfile();
