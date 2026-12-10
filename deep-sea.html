@@ -2381,18 +2381,32 @@
     let savedUser = '';
     try { savedUser = localStorage.getItem(ACCOUNT_KEY) || ''; } catch (e) {}
     if (savedUser) loginAccount.value = savedUser;   // 只预填账号名，档案名绝不进这个框
+
+    let r = null;
+    let netFail = false;
     try {
-      const r = await fetch('/api/auth/me');
-      if (!r.ok) throw new Error('unauth');
-      const me = await r.json();
-      await enterSea(me.username || savedUser, readCurrentProfile());
+      r = await fetch('/api/auth/me');
     } catch (e) {
-      // Cookie 失效或网络不通：回登录卡，绝不凭 localStorage 放行
-      currentUser = null;
-      document.body.classList.remove('entered');
-      document.body.classList.add('locked');
-      setTimeout(() => loginAccount.focus(), 260);
+      netFail = true;
     }
+    if (r && r.ok) {
+      try {
+        const me = await r.json();
+        await enterSea(me.username || savedUser, readCurrentProfile());
+        return;
+      } catch (e) {
+        loginError.textContent = '进入失败，刷新再试一次';
+      }
+    }
+    // 没续上：回登录卡，绝不凭 localStorage 放行。
+    // 把原因写在卡上，免得用户只能看到「又要登录」却不知为什么
+    currentUser = null;
+    document.body.classList.remove('entered');
+    document.body.classList.add('locked');
+    if (netFail) loginError.textContent = '网络没通，检查一下再刷新';
+    else if (r && r.status === 401) loginError.textContent = savedUser ? '登录状态没续上，再潜一次' : '';
+    else if (r) loginError.textContent = '深海返回 ' + r.status;
+    setTimeout(() => loginAccount.focus(), 260);
   }
 
   loginCard.addEventListener('submit', async (e) => {
@@ -2437,7 +2451,8 @@
         const data = await r.json();
         loginPassword.value = '';
         loginConfirm.value = '';
-        await enterSea(data.username || name);
+        // 登录要回到上次所在的档案；注册是新账号，让它从「生活」开始
+        await enterSea(data.username || name, authMode === 'login' ? readCurrentProfile() : '');
         return;
       }
       // 失败：登录 401 统一话术；注册 409 重名；400 直接显示后端写好的中文提示
