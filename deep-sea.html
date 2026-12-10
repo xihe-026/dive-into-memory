@@ -3901,14 +3901,10 @@
   let last = performance.now();
   let elapsed = 0;
   let bgPaused = false;
+  let bgPainted = false;      // 这一帧到底画过没有——开场期间可能一帧都没画上
 
-  function frame(now) {
-    // 开场层整屏盖着时暂停：不排下一帧，省掉 60fps 全屏渐变 + 水母 + 100 颗微生物的重绘。
-    // canvas 不 clearRect 就保留最后一帧，暂停期间底下仍是静态深海，不是黑屏。
-    if (bgPaused) return;
-    const dt = Math.min((now - last) / 1000, 0.05);
-    last = now;
-
+  // 画一帧场景。dt 只决定「在不在动」，传 0 就是一张静止的深海。
+  function drawScene(dt) {
     // 状态机走真实时间；场景动画走场景时间
     updateFlow(dt);
     // 静止阶段：场景时间完全不前进 → 水母、微生物、光斑全部定格
@@ -3929,6 +3925,16 @@
       : 1;
     updateAndDrawSurgeMicrobes(elapsed, sceneDt, surgeFade);
 
+    bgPainted = true;
+  }
+
+  function frame(now) {
+    // 开场层整屏盖着时暂停：不排下一帧，省掉 60fps 全屏渐变 + 水母 + 100 颗微生物的重绘。
+    // canvas 不 clearRect 就保留最后一帧，暂停期间底下仍是静态深海，不是黑屏。
+    if (bgPaused) return;
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    drawScene(dt);
     requestAnimationFrame(frame);
   }
 
@@ -3941,9 +3947,16 @@
   // 给开场层用的开关：开场/下潜期间彻底停掉背景渲染，结束再恢复
   window.__diveBg = {
     pause() { bgPaused = true; },
+    // 先画一帧、但绝不排下一帧：让「静止的深海」提前就位。
+    // 水幕掀开时看到的是早就在下面等着的那片海，而不是忽然刷出一群水母。
+    prime() {
+      if (!bgPaused || bgPainted) return;
+      drawScene(0);
+    },
     resume() {
       if (!bgPaused) return;
       bgPaused = false;
+      if (!bgPainted) drawScene(0);      // 从没画过（例如点了「跳过」）：先补一帧，别让海凭空出现
       last = performance.now();          // 重置时间基准，避免恢复后一帧 dt 巨大
       requestAnimationFrame(frame);
     }
@@ -3994,6 +4007,7 @@
       intro.style.display = 'none';
       introSeaUnlockLogin();
       introSeaFocusLogin();
+      if (window.__diveBg) window.__diveBg.resume();   // 减少动态效果那条路：别把背景忘在暂停里
     }, 750);
   }
 
@@ -4055,6 +4069,9 @@
 
     // ② 泡在全海水里停够了，才开始放人：水幕淡出 + 登录卡渐显
     setTimeout(() => {
+      // 水幕此刻还 100% 遮着：把静态深海画好并让它跑起来。
+      // 等这 500ms 水幕淡开，海已经在动，水母不会「啪」地跳出来
+      if (window.__diveBg) { window.__diveBg.prime(); window.__diveBg.resume(); }
       diveEl.classList.remove('on');
       diveEl.classList.add('out');
       if (loginOverlay) loginOverlay.classList.add('dive-rise');
