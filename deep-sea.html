@@ -6,8 +6,13 @@
 <title>潜忆 · 深海</title>
 <script>
   /* 再次进入：给 html 打标记，让入场序列走压缩版（1.3s 出按钮，而不是 4.2s）。
-     必须放在 <head> 里、样式之前执行 —— 放到 body 末尾就晚了，动画已经跑了一半会跳帧。 */
-  try { if (localStorage.getItem('dive_intro_seen')) document.documentElement.classList.add('is-returning'); } catch (e) {}
+     必须放在 <head> 里、样式之前执行 —— 放到 body 末尾就晚了，动画已经跑了一半会跳帧。
+     已登录（本地存着账号名）时再打 skip-intro：刷新直接回主界面，不重播开场。 */
+  try {
+    var root = document.documentElement;
+    if (localStorage.getItem('dive_intro_seen')) root.classList.add('is-returning');
+    if (localStorage.getItem('dive_account')) root.classList.add('skip-intro');
+  } catch (e) {}
 </script>
 <style>
   :root {
@@ -673,6 +678,17 @@
   html.is-returning #intro-start {
     animation-duration: 260ms;
     animation-delay: 1020ms;
+  }
+
+  /* 已登录的浏览器刷新/重开：开场不再重播，直接回主界面。
+     标记在 <head> 里就打好，首帧之前生效，不会闪一下开场再消失。 */
+  html.skip-intro #intro-sea {
+    display: none !important;
+  }
+  /* 验 Cookie 的那一瞬间：登录卡先别露脸，免得"闪一下登录框又消失" */
+  html.auth-probing #login-overlay {
+    opacity: 0 !important;
+    pointer-events: none !important;
   }
 
   /* ============ 下潜过渡：水幕单向遮满 → 撤开场层 → 水幕淡出露出登录卡 ============ */
@@ -2305,6 +2321,7 @@
 
   // preferred：刷新恢复时带上上次选中的档案名，避免刷新后被换成登录代号
   async function enterSea(account, preferred) {
+    document.documentElement.classList.remove('auth-probing');   // 已确定能进，放行登录卡的遮罩
     currentUser = account || currentUser;   // 先记住账号，下面 account 会被档案名覆盖
     // 首次进入：档案清单为空时静默建「生活」并切过去，不弹任何提示
     const index = readProfileIndex();
@@ -2381,6 +2398,7 @@
     let savedUser = '';
     try { savedUser = localStorage.getItem(ACCOUNT_KEY) || ''; } catch (e) {}
     if (savedUser) loginAccount.value = savedUser;   // 只预填账号名，档案名绝不进这个框
+    document.documentElement.classList.add('auth-probing');   // 验证期间先别露登录卡
 
     let r = null;
     let netFail = false;
@@ -2401,11 +2419,14 @@
     // 没续上：回登录卡，绝不凭 localStorage 放行。
     // 把原因写在卡上，免得用户只能看到「又要登录」却不知为什么
     currentUser = null;
+    document.documentElement.classList.remove('auth-probing');
     document.body.classList.remove('entered');
     document.body.classList.add('locked');
-    if (netFail) loginError.textContent = '网络没通，检查一下再刷新';
-    else if (r && r.status === 401) loginError.textContent = savedUser ? '登录状态没续上，再潜一次' : '';
-    else if (r) loginError.textContent = '深海返回 ' + r.status;
+    if (!loginError.textContent) {
+      if (netFail) loginError.textContent = '网络没通，检查一下再刷新';
+      else if (r && r.status === 401) loginError.textContent = savedUser ? '登录状态没续上，再潜一次' : '';
+      else if (r) loginError.textContent = '深海返回 ' + r.status;
+    }
     setTimeout(() => loginAccount.focus(), 260);
   }
 
@@ -4114,6 +4135,15 @@
   }
 
   function introSeaInit() {
+    // 已登录（<head> 里打过 skip-intro）：开场不播，直接放行。
+    // 此时 /api/auth/me 可能还在路上，先解锁；它若失败会自己退回登录卡。
+    if (document.documentElement.classList.contains('skip-intro')) {
+      finished = true;
+      intro.style.display = 'none';
+      introSeaUnlockLogin();
+      if (window.__diveBg) window.__diveBg.resume();
+      return;
+    }
     introSeaLockLogin();
     // 开场层整屏盖着时，背景 canvas 完全不可见：直接停掉，别让它空转烧 GPU
     if (window.__diveBg) window.__diveBg.pause();
