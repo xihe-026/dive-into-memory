@@ -638,6 +638,112 @@
     outline: none;
   }
 
+  /* ============ 下潜过渡：水幕单向遮满 → 撤开场层 → 水幕淡出露出登录卡 ============ */
+  /* z-index 96：高于开场层（95）和登录卡（90）。
+     整段只有「遮满」和「淡出」两次曝光，物理上不会出现回闪。 */
+  #dive-transition {
+    position: fixed; inset: 0; z-index: 96;
+    display: none;
+    pointer-events: none;
+    overflow: hidden;
+    touch-action: none;                     /* 过渡期间页面不能滚动 */
+  }
+  /* 进场：1400ms 水幕由透明压到全不透明；缓动「前段慢、后段陡」= 越沉越快、最后被水吞掉 */
+  #dive-transition.on {
+    display: block;
+    pointer-events: auto;                   /* 过渡期间点不到下面的东西 */
+    animation: diveLayer 1400ms cubic-bezier(0.5, 0, 0.9, 0.6) both;
+    will-change: opacity;                   /* 提升为合成层，全屏渐变走 GPU，不逐帧重绘 */
+  }
+  @keyframes diveLayer {
+    0%   { opacity: 0; }
+    100% { opacity: 1; }
+  }
+  /* 收场：开场层已经撤掉，水幕 320ms 淡出，露出早就在下面就位的登录卡。
+     注意 display / pointer-events 必须自己带上——JS 会同时摘掉 .on，
+     否则这一帧基础样式 display:none 会让淡出直接变成硬切。 */
+  #dive-transition.out {
+    display: block;
+    pointer-events: auto;
+    animation: diveOut 500ms ease-out both;
+    will-change: opacity;
+  }
+  @keyframes diveOut {
+    0%   { opacity: 1; }
+    100% { opacity: 0; }
+  }
+  /* 水体：上亮下暗。镜头下沉时水体向下让位 + 推近，色阶越沉越深 */
+  .dive-water {
+    position: absolute; inset: -12%;
+    background:
+      radial-gradient(ellipse 90% 58% at 50% 26%, rgba(52, 104, 146, 0.5) 0%, rgba(52, 104, 146, 0) 72%),
+      linear-gradient(180deg, #12365a 0%, #0c2540 38%, #07182b 72%, #040d18 100%);
+    animation: diveSink 1400ms cubic-bezier(0.45, 0, 0.75, 1) both;
+    will-change: transform;
+  }
+  @keyframes diveSink {
+    0%   { transform: translateY(-2%) scale(1.02); }
+    100% { transform: translateY(4%) scale(1.1); }
+  }
+  /* 入水那一下的「压」：四周一路收暗到接近全黑，越深越重，绝不回亮 */
+  .dive-vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse 78% 70% at 50% 46%, rgba(2, 8, 14, 0) 36%, rgba(2, 8, 14, 0.92) 100%);
+    opacity: 0;
+    animation: divePress 1400ms cubic-bezier(0.45, 0, 0.35, 1) both;
+  }
+  @keyframes divePress {
+    0%   { opacity: 0; }
+    55%  { opacity: 0.55; }
+    100% { opacity: 0.95; }
+  }
+  /* 被身体撞开的水：气泡从画面中心向外散开、向后变小消失 */
+  .dive-bubbles { position: absolute; left: 50%; top: 46%; width: 0; height: 0; }
+  .dive-bubbles i {
+    position: absolute; left: 0; top: 0;
+    width: var(--s, 20px); height: var(--s, 20px);
+    margin: calc(var(--s, 20px) * -0.5) 0 0 calc(var(--s, 20px) * -0.5);
+    border-radius: 50%;
+    background: radial-gradient(circle at 34% 30%,
+      rgba(255, 255, 255, 0.7) 0%,
+      rgba(170, 214, 236, 0.26) 40%,
+      rgba(106, 155, 204, 0.1) 68%,
+      rgba(106, 155, 204, 0) 100%);
+    opacity: 0;
+    animation: diveBubble 1200ms cubic-bezier(0.16, 0.8, 0.3, 1) calc(var(--d, 0s) * 0.6) both;
+  }
+  @keyframes diveBubble {
+    0%   { transform: translate(0, 0) scale(0.5); opacity: 0; }
+    14%  { opacity: 0.9; }
+    100% { transform: translate(var(--dx, 0px), calc(var(--dy, 0px) * 1.6)) scale(0.18); opacity: 0; }
+  }
+  /* 开场层：镜头下潜 = 画面持续「推近 + 微微上移」，直到被水全部吞掉。
+     scale 1.3 是为了让放大后的画面始终盖满屏幕（不露底边），不是为了做放大特效。 */
+  #intro-sea.diving {
+    animation: introDive 1400ms cubic-bezier(0.45, 0, 0.75, 1) both;
+    will-change: transform;
+  }
+  @keyframes introDive {
+    0%   { transform: translateY(0) scale(1); }
+    20%  { transform: translateY(-4px) scale(1.03); }   /* 蓄力：极轻地一顿 */
+    100% { transform: translateY(-6vh) scale(1.3); }    /* 水体逼近、沉下去 */
+  }
+  /* 登录卡：水幕全遮之后才渐显 + 上浮。
+     用 backwards 而不是 both：动画结束不锁死 opacity，登录成功后 body.entered 才能正常把它藏掉 */
+  #login-overlay.dive-rise {
+    animation: loginRise 600ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+  @keyframes loginRise {
+    0%   { transform: translateY(22px); opacity: 0; }
+    100% { transform: translateY(0); opacity: 1; }
+  }
+  /* 系统偏好「减少动态效果」：整段下潜过渡不显示、不播放 */
+  @media (prefers-reduced-motion: reduce) {
+    #dive-transition { display: none !important; }
+    #intro-sea.diving { animation: none !important; }
+    #login-overlay.dive-rise { animation: none !important; }
+  }
+
   /* 系统偏好「减少动态效果」：开场层不显示，直接进登录卡（JS 同步不介入） */
   @media (prefers-reduced-motion: reduce) {
     #intro-sea { display: none !important; }
@@ -1476,6 +1582,28 @@
   </div>
   <button id="intro-start" type="button">开始下潜</button>
   <button id="intro-skip" type="button">跳过</button>
+</div>
+
+<!-- 下潜过渡层：点「开始下潜」后摄像机沉下去，结束后 display:none + pointer-events:none -->
+<div id="dive-transition" aria-hidden="true">
+  <div class="dive-water"></div>
+  <div class="dive-vignette"></div>
+  <div class="dive-bubbles">
+    <i style="--dx:-430px;--dy:-210px;--s:26px;--d:0.05s"></i>
+    <i style="--dx:-340px;--dy:-300px;--s:18px;--d:0.12s"></i>
+    <i style="--dx:-250px;--dy:-140px;--s:32px;--d:0.2s"></i>
+    <i style="--dx:-180px;--dy:-330px;--s:20px;--d:0.28s"></i>
+    <i style="--dx:-90px;--dy:-200px;--s:28px;--d:0.34s"></i>
+    <i style="--dx:-20px;--dy:-340px;--s:16px;--d:0.42s"></i>
+    <i style="--dx:60px;--dy:-230px;--s:30px;--d:0.16s"></i>
+    <i style="--dx:150px;--dy:-310px;--s:22px;--d:0.24s"></i>
+    <i style="--dx:230px;--dy:-170px;--s:34px;--d:0.32s"></i>
+    <i style="--dx:320px;--dy:-280px;--s:18px;--d:0.4s"></i>
+    <i style="--dx:410px;--dy:-210px;--s:24px;--d:0.48s"></i>
+    <i style="--dx:-300px;--dy:60px;--s:20px;--d:0.56s"></i>
+    <i style="--dx:280px;--dy:80px;--s:22px;--d:0.62s"></i>
+    <i style="--dx:0px;--dy:-420px;--s:14px;--d:0.7s"></i>
+  </div>
 </div>
 
 <section id="login-overlay" aria-label="潜航员认证">
@@ -3721,8 +3849,12 @@
 
   let last = performance.now();
   let elapsed = 0;
+  let bgPaused = false;
 
   function frame(now) {
+    // 开场层整屏盖着时暂停：不排下一帧，省掉 60fps 全屏渐变 + 水母 + 100 颗微生物的重绘。
+    // canvas 不 clearRect 就保留最后一帧，暂停期间底下仍是静态深海，不是黑屏。
+    if (bgPaused) return;
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
 
@@ -3754,6 +3886,18 @@
   initFarJellies();
   initMicrobes();
   window.addEventListener('resize', resize);
+
+  // 给开场层用的开关：开场/下潜期间彻底停掉背景渲染，结束再恢复
+  window.__diveBg = {
+    pause() { bgPaused = true; },
+    resume() {
+      if (!bgPaused) return;
+      bgPaused = false;
+      last = performance.now();          // 重置时间基准，避免恢复后一帧 dt 巨大
+      requestAnimationFrame(frame);
+    }
+  };
+
   requestAnimationFrame(frame);
 })();
 
@@ -3809,11 +3953,70 @@
     intro.style.display = 'none';
     introSeaUnlockLogin();
     introSeaFocusLogin();
+    if (window.__diveBg) window.__diveBg.resume();
+  }
+
+  // ============ 下潜过渡：三拍，水位一点点漫上来，直到整屏被淹 ============
+  //   ① 1400ms：画面推近、下沉、四周收暗，水幕压到全不透明
+  //   ② 停 250ms：整屏只剩海水，什么都看不见（这一下才是「沉到底」）
+  //   ③ 500ms：水幕淡出，登录卡在下面同时自己渐显
+  const diveEl = document.getElementById('dive-transition');
+  const DIVE_MS = 1400;        // 下沉本体：推近 + 水幕压满
+  const SOAK_MS = 250;         // 全海水停留
+  const FADE_MS = 500;         // 水幕淡出 / 登录卡渐显
+  const waveSvgs = document.querySelectorAll('.intro-waves .intro-wave');
+  let diving = false;
+
+  function introDiveStart() {
+    if (diving) return;
+    diving = true;
+    // 减少动态效果 / 过渡层缺失：不做过渡，直接走开场层原来的收尾
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || !diveEl) {
+      introSeaFinish();
+      return;
+    }
+    diveEl.classList.add('on');
+    intro.classList.add('diving');
+
+    // 沉到一半就把海面四层 SMIL 行波全停掉：此刻已被水压暗且画面在放大，
+    // 看不出浪静止，但能省掉半屏逐帧改 path 的重绘——卡主要卡在这
+    setTimeout(() => {
+      waveSvgs.forEach((svg) => {
+        if (!svg.pauseAnimations) return;
+        try { svg.pauseAnimations(); } catch (e) {}
+      });
+    }, 500);
+
+    // ① 水幕刚好遮满：开场层撤掉。它此刻完全在水幕底下，撤掉没有任何视觉变化。
+    setTimeout(() => {
+      finished = true;                       // 防止别处再触发一次收尾
+      intro.style.display = 'none';
+    }, DIVE_MS);
+
+    // ② 泡在全海水里停够了，才开始放人：水幕淡出 + 登录卡渐显
+    setTimeout(() => {
+      diveEl.classList.remove('on');
+      diveEl.classList.add('out');
+      if (loginOverlay) loginOverlay.classList.add('dive-rise');
+    }, DIVE_MS + SOAK_MS);
+
+    // ③ 收尾：移除水幕、不再挡点击、解锁登录卡、恢复背景渲染
+    setTimeout(() => {
+      diveEl.style.display = 'none';
+      diveEl.style.pointerEvents = 'none';
+      diveEl.classList.remove('out');
+      introSeaUnlockLogin();
+      introSeaFocusLogin();
+      if (window.__diveBg) window.__diveBg.resume();
+    }, DIVE_MS + SOAK_MS + FADE_MS);
   }
 
   function introSeaInit() {
     introSeaLockLogin();
-    if (startBtn) startBtn.addEventListener('click', introSeaFinish);
+    // 开场层整屏盖着时，背景 canvas 完全不可见：直接停掉，别让它空转烧 GPU
+    if (window.__diveBg) window.__diveBg.pause();
+    if (startBtn) startBtn.addEventListener('click', introDiveStart);
     if (skipBtn) skipBtn.addEventListener('click', introSeaSkip);
   }
 
