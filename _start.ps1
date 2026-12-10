@@ -134,7 +134,7 @@ Say ' [4/4] 正在唤醒深海...首次启动要加载语义模型，请稍候�
 Say '       冷启动约 30-90 秒，之后每次打开都很快。'
 
 $proc = Start-Process -FilePath $venvPy `
-    -ArgumentList @('-m', 'uvicorn', 'app:app', '--host', '127.0.0.1', '--port', $port) `
+    -ArgumentList @('-m', 'uvicorn', 'app:app', '--host', '127.0.0.1', '--port', $port, '--no-access-log') `
     -WorkingDirectory $root `
     -WindowStyle Minimized `
     -PassThru
