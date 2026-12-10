@@ -679,11 +679,42 @@
     color: var(--ink-muted);
     letter-spacing: 0.08em;
   }
+  /* 登录 / 注册：两块小玻璃片，当前选中那块提亮，另一个是次级色 */
+  #login-tabs {
+    display: flex; gap: 6px;
+    margin: 0 0 18px;
+    padding: 4px;
+    border-radius: 12px;
+    background: rgba(8, 30, 44, 0.26);
+    border: 1px solid rgba(190, 232, 238, 0.16);
+  }
+  .login-tab {
+    flex: 1;
+    padding: 8px 0;
+    border: 0;
+    border-radius: 9px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12.5px;
+    letter-spacing: 0.16em;
+    text-indent: 0.16em;
+    color: rgba(210, 238, 240, 0.52);
+    background: transparent;
+    transition: color 0.3s ease, background 0.3s ease, box-shadow 0.3s ease;
+  }
+  .login-tab:hover { color: rgba(232, 248, 248, 0.82); }
+  .login-tab.active {
+    color: #eaf7f7;
+    background: linear-gradient(135deg, rgba(214, 248, 246, 0.18), rgba(158, 222, 230, 0.1));
+    box-shadow: inset 0 0 0 1px rgba(210, 246, 246, 0.22);
+  }
   .login-field {
     display: block;
     margin-bottom: 14px;
     text-align: left;
   }
+  /* hidden 属性要被上面的 display:block 覆盖，这里显式兜回来 */
+  .login-field[hidden] { display: none; }
   .login-field span {
     display: block;
     margin-bottom: 6px;
@@ -733,6 +764,14 @@
   }
   #login-submit:hover { transform: translateY(-1px); box-shadow: 0 14px 32px rgba(90, 200, 215, 0.3); filter: brightness(1.04); }
   #login-submit:active { transform: translateY(0); }
+  /* 提交中：按钮压暗、禁止重复点击 */
+  #login-submit:disabled {
+    cursor: default;
+    opacity: 0.6;
+    transform: none;
+    box-shadow: none;
+    filter: none;
+  }
   @keyframes loginShake {
     0%, 100% { transform: translateX(0); }
     25% { transform: translateX(-6px); }
@@ -1441,18 +1480,26 @@
 
 <section id="login-overlay" aria-label="潜航员认证">
   <form id="login-card" autocomplete="off">
+    <div id="login-tabs" role="tablist" aria-label="登录或注册">
+      <button id="login-tab-login" class="login-tab active" type="button" role="tab" aria-selected="true">登录</button>
+      <button id="login-tab-register" class="login-tab" type="button" role="tab" aria-selected="false">注册</button>
+    </div>
     <h2 id="login-title">潜航员认证</h2>
-    <p id="login-sub">报上代号，深海才会为你亮起。密钥可留空。</p>
+    <p id="login-sub">报上代号，深海才会为你亮起。</p>
     <label class="login-field">
       <span>潜航员代号</span>
       <input id="login-account" type="text" maxlength="24" placeholder="你的代号" autocomplete="username">
     </label>
     <label class="login-field">
       <span>解密密钥</span>
-      <input id="login-password" type="password" maxlength="40" placeholder="可留空" autocomplete="current-password">
+      <input id="login-password" type="password" maxlength="40" placeholder="你的密钥" autocomplete="current-password">
+    </label>
+    <label class="login-field" id="login-confirm-field" hidden>
+      <span>再输一次密钥</span>
+      <input id="login-confirm" type="password" maxlength="40" placeholder="再输一次" autocomplete="new-password">
     </label>
     <div id="login-error" role="alert"></div>
-    <button id="login-submit" type="submit">进入深海</button>
+    <button id="login-submit" type="submit">下潜</button>
   </form>
 </section>
 
@@ -1941,6 +1988,7 @@
     settled: true,   // 检索请求是否已返回
     data: null,
     err: false,
+    authErr: false,  // 检索被 401 挡下：不显示兜底照片，直接提示先登录
   };
   const SURGE_COUNT = 64;      // 36 基础 + 64 涌现 = 100
   const surgeMicrobes = [];
@@ -1957,7 +2005,7 @@
 
   const fmtDate = (iso) => (iso || '').replaceAll('-', '.');
 
-  // ===== 潜航员认证：账号存 localStorage，照片按账号隔离 =====
+  // ===== 潜航员认证：真账号（后端 Cookie + sqlite），照片按账号隔离 =====
   const ACCOUNT_KEY = 'dive_account';
   const PHOTO_OWNERS_KEY = 'dive_photo_owners';
   const PROFILE_INDEX_KEY = 'photos_index'; // 显式档案名清单，空档案也能显示
@@ -1966,8 +2014,19 @@
   const loginCard = document.getElementById('login-card');
   const loginAccount = document.getElementById('login-account');
   const loginPassword = document.getElementById('login-password');
+  const loginConfirm = document.getElementById('login-confirm');
+  const loginConfirmField = document.getElementById('login-confirm-field');
   const loginError = document.getElementById('login-error');
+  const loginSubmit = document.getElementById('login-submit');
+  const loginTitle = document.getElementById('login-title');
+  const loginSub = document.getElementById('login-sub');
+  const loginTabLogin = document.getElementById('login-tab-login');
+  const loginTabRegister = document.getElementById('login-tab-register');
   const logoutBtn = document.getElementById('logout-btn');
+
+  let authMode = 'login';           // login | register
+  let authBusy = false;             // 提交中：禁止连点
+  let authExpiring = false;         // Cookie 失效处理中，避免多个请求同时触发
 
   function readStore(key, fallback) {
     try {
@@ -2001,81 +2060,220 @@
     writeStore(PHOTO_OWNERS_KEY, owners);
   }
 
-  function enterSea(account) {
+  // —— 登录 / 注册 两个 tab 共用同一个表单，只换标题、副标题、确认框、按钮文字 ——
+  function setAuthMode(mode) {
+    authMode = mode === 'register' ? 'register' : 'login';
+    const isLogin = authMode === 'login';
+    loginTabLogin.classList.toggle('active', isLogin);
+    loginTabRegister.classList.toggle('active', !isLogin);
+    loginTabLogin.setAttribute('aria-selected', String(isLogin));
+    loginTabRegister.setAttribute('aria-selected', String(!isLogin));
+    loginTitle.textContent = isLogin ? '潜航员认证' : '初次下潜';
+    loginSub.textContent = isLogin
+      ? '报上代号，深海才会为你亮起。'
+      : '留个代号和密钥，换台机器也能回到你的深海。';
+    loginConfirmField.hidden = isLogin;
+    loginPassword.placeholder = isLogin ? '你的密钥' : '至少 4 位';
+    loginPassword.autocomplete = isLogin ? 'current-password' : 'new-password';
+    if (!isLogin) loginConfirm.value = '';
+    loginSubmit.textContent = isLogin ? '下潜' : '注册并下潜';
+    // 切换 tab 时清掉错误提示，但保留已经输入的代号
+    loginError.textContent = '';
+  }
+
+  // 提交中：按钮压暗、文字变成进行时、禁止重复点击
+  function setAuthBusy(on, busyText) {
+    authBusy = on;
+    loginSubmit.disabled = on;
+    loginSubmit.textContent = on
+      ? (busyText || '下潜中…')
+      : (authMode === 'login' ? '下潜' : '注册并下潜');
+  }
+
+  function shakeCard() {
+    loginCard.classList.remove('shake');
+    void loginCard.offsetWidth;
+    loginCard.classList.add('shake');
+  }
+
+  // 登录后把服务器照片并入当前档案的本地清单（后端没有「档案」概念，档案名只在前端）
+  function syncLibraryToProfile() {
+    return fetch('/api/library')
+      .then((r) => {
+        if (r.status === 401) { handleAuthExpired('登录状态已失效，重新报上代号'); return null; }
+        if (!r.ok) throw new Error('bad');
+        return r.json();
+      })
+      .then((lib) => {
+        if (!lib || !Array.isArray(lib.photos) || !currentAccount) return;
+        const key = `photos_${currentAccount}`;
+        const local = readStore(key, []);
+        const seen = new Set(local.map((p) => p.file || p.url));
+        const add = lib.photos.filter((p) => !seen.has(p.file || p.url));
+        if (add.length) writeStore(key, local.concat(add).slice(0, 300));
+      })
+      .catch(() => {});
+  }
+
+  // preferred：刷新恢复时带上上次选中的档案名，避免刷新后被换成登录代号
+  async function enterSea(account, preferred) {
     // 首次进入：档案清单为空时静默建「生活」并切过去，不弹任何提示
     const index = readProfileIndex();
     if (!index.length) {
       writeProfileIndex(['生活']);
       account = '生活';
-    } else if (index.indexOf(account) === -1) {
-      // 从登录框进来的新代号也记进清单，避免它空着时不显示
-      writeProfileIndex(index.concat(account));
+    } else {
+      // 档案只是分类，账号名绝不能自动变成档案：
+      // 优先回上次所在档案；它不在了就回「生活」；没有「生活」就取第一个。
+      // 任何情况下都不在这里新增档案，只有用户点「新建档案」才会增加。
+      const wanted =
+        (preferred && index.indexOf(preferred) !== -1) ? preferred
+        : (index.indexOf('生活') !== -1 ? '生活' : index[0]);
+      account = wanted;
     }
     currentAccount = account;
+    authExpiring = false;
     try { localStorage.setItem(ACCOUNT_KEY, account); } catch (e) {}
     loginError.textContent = '';
     document.body.classList.remove('locked');
     document.body.classList.add('entered');
+    await syncLibraryToProfile();
     loadRecent();
   }
 
+  // 退出：先请后端作废 token，再清本地；请求失败也照样退回登录卡，不能把用户卡住
   function leaveSea() {
-    closeCabin();
-    clearMemories();
-    closeCam();
-    // 检索流程回到静默，避免退出后还卡在“打捞中”
-    flow.mode = 'idle';
-    flow.t = 0;
-    flow.data = null;
-    flow.err = false;
-    flow.boost = 1;
-    flow.agit = 0;
-    flow.glow = 1;
-    dimEl.classList.remove('on');
-    hintEl.classList.remove('on');
-    currentAccount = null;
-    recentCache = null;
-    try { localStorage.removeItem(ACCOUNT_KEY); } catch (e) {}
-    document.body.classList.remove('entered');
-    document.body.classList.add('locked');
-    loginError.textContent = '';
-    setTimeout(() => loginAccount.focus(), 520);
+    const reset = () => {
+      closeCabin();
+      clearMemories();
+      closeCam();
+      // 检索流程回到静默，避免退出后还卡在“打捞中”
+      flow.mode = 'idle';
+      flow.t = 0;
+      flow.data = null;
+      flow.err = false;
+      flow.authErr = false;
+      flow.boost = 1;
+      flow.agit = 0;
+      flow.glow = 1;
+      dimEl.classList.remove('on');
+      hintEl.classList.remove('on');
+      currentAccount = null;
+      recentCache = null;
+      authExpiring = false;
+      try { localStorage.removeItem(ACCOUNT_KEY); } catch (e) {}
+      document.body.classList.remove('entered');
+      document.body.classList.add('locked');
+      loginError.textContent = '';
+      setTimeout(() => loginAccount.focus(), 520);
+    };
+    return fetch('/api/auth/logout', { method: 'POST' })
+      .catch(() => {})
+      .then(reset);
   }
 
-  // 刷新后自动回到上次的账号，不需要重新认证
-  (function restoreAccount() {
+  // Cookie 已经失效：清本地状态、回登录卡，并说明原因（不自动重试、不静默放行）
+  function handleAuthExpired(message) {
+    if (authExpiring) return;
+    authExpiring = true;
+    leaveSea().then(() => {
+      if (message) loginError.textContent = message;
+    });
+  }
+
+  // 刷新后先验一次 Cookie：localStorage 不会过期，Cookie 会
+  async function restoreAccount() {
     let saved = null;
     try { saved = localStorage.getItem(ACCOUNT_KEY); } catch (e) {}
-    if (saved) {
-      currentAccount = saved;
-      loginAccount.value = saved;
-      // 老用户：只把清单补齐，绝不调用 switchProfile、不改 currentAccount
-      if (!readProfileIndex().length) writeProfileIndex(['生活']);
-      if (readProfileIndex().indexOf(saved) === -1) {
-        writeProfileIndex(readProfileIndex().concat(saved));
-      }
-      document.body.classList.remove('locked');
-      document.body.classList.add('entered');
-    } else {
+    if (!saved) {
       setTimeout(() => loginAccount.focus(), 260);
-    }
-  })();
-
-  loginCard.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const name = loginAccount.value.trim();
-    if (!name) {
-      loginError.textContent = '先给自己留个代号';
-      loginCard.classList.remove('shake');
-      void loginCard.offsetWidth;
-      loginCard.classList.add('shake');
       return;
     }
-    loginPassword.value = '';
-    enterSea(name);
+    loginAccount.value = saved;
+    try {
+      const r = await fetch('/api/auth/me');
+      if (!r.ok) throw new Error('unauth');
+      const me = await r.json();
+      await enterSea(me.username || saved, saved);
+    } catch (e) {
+      // Cookie 失效或网络不通：保守回登录卡，绝不凭 localStorage 放行
+      try { localStorage.removeItem(ACCOUNT_KEY); } catch (e2) {}
+      currentAccount = null;
+      document.body.classList.remove('entered');
+      document.body.classList.add('locked');
+      setTimeout(() => loginAccount.focus(), 260);
+    }
+  }
+
+  loginCard.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (authBusy) return;
+    const name = loginAccount.value.trim();
+    const pass = loginPassword.value;
+    loginError.textContent = '';
+
+    // 前端先自查，不通过就不发请求
+    if (!name) {
+      loginError.textContent = '先给自己留个代号';
+      shakeCard();
+      return;
+    }
+    if (!pass) {
+      loginError.textContent = '密钥不能为空';
+      shakeCard();
+      return;
+    }
+    if (authMode === 'register') {
+      if (pass.length < 4) {
+        loginError.textContent = '密钥至少 4 位';
+        shakeCard();
+        return;
+      }
+      if (pass !== loginConfirm.value) {
+        loginError.textContent = '两次输入的密钥不一样';
+        shakeCard();
+        return;
+      }
+    }
+
+    setAuthBusy(true, authMode === 'login' ? '下潜中…' : '注册中…');
+    try {
+      const r = await fetch(authMode === 'login' ? '/api/auth/login' : '/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: name, password: pass }),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        loginPassword.value = '';
+        loginConfirm.value = '';
+        await enterSea(data.username || name);
+        return;
+      }
+      // 失败：登录 401 统一话术；注册 409 重名；400 直接显示后端写好的中文提示
+      let detail = '';
+      try { const j = await r.json(); detail = j && j.detail ? String(j.detail) : ''; } catch (e2) {}
+      if (authMode === 'login') {
+        loginError.textContent = r.status === 401 ? '代号或密钥不对' : (detail || '深海没有回应，稍后再试');
+      } else {
+        loginError.textContent = r.status === 409
+          ? '这个代号已经有人下潜过了'
+          : (detail || '深海没有回应，稍后再试');
+      }
+      shakeCard();
+    } catch (err) {
+      loginError.textContent = '深海没有回应，稍后再试';
+      shakeCard();
+    } finally {
+      setAuthBusy(false);
+    }
   });
 
+  loginTabLogin.addEventListener('click', () => setAuthMode('login'));
+  loginTabRegister.addEventListener('click', () => setAuthMode('register'));
   logoutBtn.addEventListener('click', leaveSea);
+
+  restoreAccount();
 
   // ===== 档案管理：本地多档案切换 / 改名 / 删除 =====
   const PROFILE_PREFIX = 'photos_';
@@ -2352,13 +2550,19 @@
     flow.settled = false;
     flow.data = null;
     flow.err = false;
+    flow.authErr = false;
     hintEl.classList.add('on');
     fetch('/api/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, top_k: 12 }),
     })
-      .then((r) => { if (!r.ok) throw new Error('bad status'); return r.json(); })
+      .then((r) => {
+        // 401 不重试、不兜底：转场结束后明确告诉用户要先登录
+        if (r.status === 401) { flow.authErr = true; throw new Error('unauth'); }
+        if (!r.ok) throw new Error('bad status');
+        return r.json();
+      })
       .then((d) => { flow.data = d; flow.settled = true; })
       .catch(() => { flow.err = true; flow.settled = true; });
   }
@@ -2404,6 +2608,11 @@
     flow.mode = 'emerge';
     flow.t = 0;
     hintEl.classList.remove('on');
+    if (flow.authErr) {
+      // 没登录就别拿兜底照片糊弄，直接说明原因
+      showMessage('先报上代号，才能打捞记忆');
+      return;
+    }
     let list = null;
     if (!flow.err && flow.data && Array.isArray(flow.data.results) && flow.data.results.length) {
       list = filterPhotos(flow.data.results).slice(0, 3);
@@ -2417,7 +2626,7 @@
         showCards(recentCache);
       } else {
         fetch('/api/library')
-          .then((r) => r.json())
+          .then((r) => { if (!r.ok) throw new Error('bad'); return r.json(); })
           .then((lib) => showCards(filterPhotos(lib.photos).slice(0, 3)))
           .catch(() => {});
       }
@@ -2504,11 +2713,17 @@
   // 兜底缓存：取当前账号可见的、时间最近的 3 张
   function loadRecent() {
     return fetch('/api/library')
-      .then((r) => r.json())
-      .then((lib) => { recentCache = filterPhotos(lib.photos).slice(0, 3); })
+      .then((r) => {
+        // Cookie 过期：直接退回登录卡并说明原因，不静默失败
+        if (r.status === 401) { handleAuthExpired('登录状态已失效，重新报上代号'); return null; }
+        if (!r.ok) throw new Error('bad');
+        return r.json();
+      })
+      .then((lib) => { if (lib) recentCache = filterPhotos(lib.photos).slice(0, 3); })
       .catch(() => {});
   }
-  loadRecent();
+  // 预取不在这里做：由 enterSea 在 /api/auth/me 通过后触发，
+  // 未登录时绝不发这个请求，避免必然的 401
 
   formEl.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2604,7 +2819,11 @@
     fd.append('file', blob, name);
     if (caption) fd.append('caption', caption);
     return fetch('/api/photos', { method: 'POST', body: fd })
-      .then((r) => { if (!r.ok) throw new Error('upload failed'); return r.json(); })
+      .then((r) => {
+        if (r.status === 401) { const e = new Error('unauth'); e.auth = true; throw e; }
+        if (!r.ok) throw new Error('upload failed');
+        return r.json();
+      })
       .then((item) => {
         btn.classList.remove('busy');
         rememberOwnPhoto(item);
@@ -2619,7 +2838,7 @@
       })
       .catch((err) => {
         btn.classList.remove('busy');
-        toast('照片没能沉入深海，再试一次吧', 2200);
+        toast(err && err.auth ? '请先登录，再存入记忆' : '照片没能沉入深海，再试一次吧', 2200);
         throw err;
       });
   }
@@ -2664,7 +2883,11 @@
   function loadCabin() {
     cabinGrid.innerHTML = '<div id="cabin-loading">正在打捞记忆……</div>';
     fetch('/api/library')
-      .then((r) => { if (!r.ok) throw new Error('bad'); return r.json(); })
+      .then((r) => {
+        if (r.status === 401) { const e = new Error('unauth'); e.auth = true; throw e; }
+        if (!r.ok) throw new Error('bad');
+        return r.json();
+      })
       .then((lib) => {
         cabinGrid.innerHTML = '';
         const photos = filterPhotos(lib.photos);
@@ -2694,7 +2917,11 @@
         }
         if (selecting) refreshDeleteBtn();
       })
-      .catch(() => {
+      .catch((err) => {
+        if (err && err.auth) {
+          cabinGrid.innerHTML = '<div id="cabin-loading">请先登录，再来打捞记忆</div>';
+          return;
+        }
         cabinGrid.innerHTML = '<div id="cabin-loading" class="cabin-retry" title="点击重新打捞">暗流太急，没捞到记忆<br>点击重新打捞</div>';
         const retryEl = cabinGrid.querySelector('.cabin-retry');
         if (retryEl) retryEl.addEventListener('click', loadCabin);
@@ -2746,16 +2973,22 @@
     cabinDelete.textContent = '删除中…';
     let done = 0;
     let fail = 0;
+    let needLogin = false;
     Promise.all(
       files.map((f) =>
         fetch(`/api/photos/${encodeURIComponent(f)}`, { method: 'DELETE' })
-          .then((r) => { if (!r.ok) throw new Error('bad'); done += 1; })
+          .then((r) => {
+            if (r.status === 401) needLogin = true;
+            if (!r.ok) throw new Error('bad');
+            done += 1;
+          })
           .catch(() => { fail += 1; })
       )
     ).then(() => {
       setSelecting(false);
       loadCabin();
-      toast(fail ? `删了 ${done} 张，${fail} 张没删掉` : `已删除 ${done} 张照片`);
+      if (needLogin) toast('请先登录，再来删除记忆', 2400);
+      else toast(fail ? `删了 ${done} 张，${fail} 张没删掉` : `已删除 ${done} 张照片`);
     });
   }
 
