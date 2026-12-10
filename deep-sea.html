@@ -587,6 +587,9 @@
     transform: translateX(-50%);
     display: inline-flex; align-items: center;
     height: 56px; padding: 0 36px;
+    /* 中文默认可以在任意两字之间断行：窄屏（手机）会把「开始下潜」挤成两行。
+       按钮绝对定位在 left:50%，可用宽度只有屏幕的一半，更容易触发。 */
+    white-space: nowrap;
     border-radius: 28px;
     font-family: inherit;
     font-size: 18px;
@@ -626,6 +629,26 @@
   }
   #intro-start:hover::after, #intro-start:focus-visible::after {
     transform: translateY(3px) rotate(45deg);
+  }
+  /* 窄屏（手机）：字距和内边距一起收，保证「开始下潜」单行放得下且居中好看 */
+  @media (max-width: 480px) {
+    #intro-start {
+      height: 50px; padding: 0 26px;
+      border-radius: 25px;
+      font-size: 17px;
+      letter-spacing: 0.18em;
+    }
+    #intro-start::after {
+      margin-left: 12px;
+    }
+  }
+  /* 极窄屏（小屏手机竖握）：再收一档，宁可字小一点都不换行 */
+  @media (max-width: 360px) {
+    #intro-start {
+      padding: 0 20px;
+      font-size: 16px;
+      letter-spacing: 0.12em;
+    }
   }
   /* 入场动画自带 translateX(-50%)，避免 fill-mode 覆盖居中位移 */
   @keyframes introBtnIn {
