@@ -44,6 +44,7 @@ def read_logs(pattern: str):
     files = sorted(glob.glob(pattern))
     days = defaultdict(lambda: {"pv": 0, "ips": set(), "req": 0, "codes": defaultdict(int)})
     bad = 0
+    first = last = None
     for path in files:
         try:
             handle = open(path, "r", encoding="utf-8", errors="replace")
@@ -64,9 +65,14 @@ def read_logs(pattern: str):
                 if not ts or not req:
                     continue
                 try:
-                    day = datetime.fromtimestamp(float(ts), TZ).strftime("%m-%d")
+                    moment = datetime.fromtimestamp(float(ts), TZ)
                 except (TypeError, ValueError, OSError, OverflowError):
                     continue
+                if first is None or moment < first:
+                    first = moment
+                if last is None or moment > last:
+                    last = moment
+                day = moment.strftime("%m-%d")
                 ip = req.get("client_ip") or req.get("remote_ip") or "-"
                 rec = days[day]
                 rec["req"] += 1
@@ -74,7 +80,7 @@ def read_logs(pattern: str):
                     rec["pv"] += 1
                     rec["ips"].add(ip)
                     rec["codes"][row.get("status")] += 1
-    return days, files, bad
+    return days, files, bad, first, last
 
 
 def read_signups(db_path: Path = DB):
@@ -127,7 +133,7 @@ def main():
         if idx + 1 < len(args) and args[idx + 1].isdigit():
             limit = int(args[idx + 1])
 
-    days, files, bad = read_logs(pattern)
+    days, files, bad, first, last = read_logs(pattern)
     signups, has_db = read_signups(db_path)
 
     if not files:
@@ -139,8 +145,10 @@ def main():
         print("可能是还没人访问，或者日志刚打开还没写进请求。")
         return
 
-    keys = sorted(set(days) | set(signups))
-    ordered = [(k, days[k]) for k in keys]
+    log_days = set(days)
+    keys = sorted(log_days | set(signups))
+    blank = {"pv": 0, "ips": set(), "req": 0, "codes": defaultdict(int)}
+    ordered = [(k, days[k] if k in log_days else blank) for k in keys]
     if limit:
         ordered = ordered[-limit:]
 
@@ -151,8 +159,8 @@ def main():
     for _, rec in ordered:
         union_ips |= rec["ips"]
 
-    print(f"日志：{', '.join(files)}")
-    print(f"覆盖 {len(ordered)} 天，共 {total_req} 条请求"
+    print(f"日志时间范围：{first:%m-%d %H:%M} ~ {last:%m-%d %H:%M}（北京时间，{len(files)} 个文件）")
+    print(f"有日志的 {len(log_days)} 天，共 {total_req} 条请求"
           + (f"（有 {bad} 行解析失败）" if bad else "") + "\n")
     print(cell("日期") + cell("页面PV", right=True) + cell("独立IP", right=True)
           + cell("总请求", right=True) + cell("新注册", right=True))
@@ -175,6 +183,12 @@ def main():
     else:
         print("\n独立IP 是近似值：校园网/公司出口会合成一条，手机切网会拆成两条，爬虫也混在里面。")
         print("真要判断需求，看「新注册」，那才是真动手的人。")
+
+    start_day = first.strftime("%m-%d")
+    blind = [day for day, _ in ordered if day not in log_days and day < start_day]
+    if blind:
+        print(f"\n注意：{'、'.join(blind)} 早于日志开始记录的 {start_day}，"
+              "这几天的 PV 恒为 0，不代表没人访问。")
 
 
 if __name__ == "__main__":
